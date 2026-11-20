@@ -16,7 +16,8 @@
 # kind: orca_worker_done | orca_completion_wait | orca_delivery |
 #       orca_messaging | orca_recovery | orca_task_result
 #                             -> scripts/lib/orca-orchestration.mjs protocol
-#                                checks (supervised-first, orca 1.4.209).
+#                                checks (supervised-first, orca 1.4.209;
+#                                wake-driven coordinator since 1.4.262).
 #
 # The incident this section answers: a long-lived Operational Router
 # (codex/gpt-6-luna/max) spent ~25 minutes doing repository discovery, data
@@ -250,11 +251,25 @@ cases:
     expected_dispatch: { task_id: task_23b0611ccc69, dispatch_id: ctx_retry_2 }
     expect: { valid: false, reason_code: STALE_OR_FOREIGN_COMPLETION }
 
-  - name: check_wait_is_the_worker_completion_waiter
+  - name: orca_wake_is_the_worker_completion_waiter
     kind: orca_completion_wait
-    why: orchestration check --wait blocks natively and wakes on worker_done / escalation / question.
+    why: >-
+      orca 1.4.262: the coordinator starts its workers and ends its turn; Orca
+      wakes it with each worker_done, escalation or question.
+    waiter: { waiter: ORCA_WAKE, purpose: WORKER_COMPLETION }
+    expect: { compliant: true, preferred: true }
+
+  - name: check_wait_is_a_fallback_waiter
+    kind: orca_completion_wait
+    why: One native blocking check --wait stays compliant for a host Orca cannot wake.
     waiter: { waiter: ORCA_CHECK_WAIT, purpose: WORKER_COMPLETION }
-    expect: { compliant: true }
+    expect: { compliant: true, preferred: false }
+
+  - name: watch_script_is_not_a_completion_waiter
+    kind: orca_completion_wait
+    why: A watch script's plain check takes the agent's mail, so Orca has nothing to wake it with.
+    waiter: { waiter: WATCH_SCRIPT, purpose: WORKER_COMPLETION }
+    expect: { compliant: false, reason_code: WATCH_SCRIPT_AS_COMPLETION_WAITER }
 
   - name: terminal_wait_is_not_a_worker_completion_waiter
     kind: orca_completion_wait
@@ -270,9 +285,9 @@ cases:
 
   - name: check_wait_timeout_is_a_checkpoint
     kind: orca_delivery
-    why: A timeout or empty result is a checkpoint, not a failure.
+    why: A timeout or empty result is a checkpoint, not a failure; end the turn and let Orca wake you.
     delivery: { timed_out: true, consecutive_empty_waits: 1 }
-    expect: { action: CHECKPOINT_CONTINUE_WAITING, ack_allowed: false }
+    expect: { action: CHECKPOINT_END_TURN }
 
   - name: three_empty_waits_enumerate_the_fleet
     kind: orca_delivery
@@ -280,11 +295,12 @@ cases:
     delivery: { timed_out: true, consecutive_empty_waits: 3 }
     expect: { action: ENUMERATE_WORKER_LIST }
 
-  - name: delivery_is_acked_only_after_terminal_ownership_is_decided
+  - name: finished_worker_auto_releases_without_ack
     kind: orca_delivery
     why: >-
-      The Delivery replays until acked. Every message must be processed and
-      every settled terminal given a next owner before the ack.
+      orca 1.4.262: a consuming check marks its batch handled (no --ack) and an
+      accepted worker_done schedules automatic release. Once every message is
+      processed, nothing else is owed for a worker that was not kept open.
     delivery:
       messages:
         - id: m1
@@ -293,15 +309,31 @@ cases:
           payload: { taskId: t1, dispatchId: d1, outcome: succeeded }
       expected_dispatches: [{ task_id: t1, dispatch_id: d1 }]
       processed: [m1]
+    expect: { batch_handled: true, auto_released: [d1], ack_required: false }
+
+  - name: kept_open_worker_needs_a_decision
+    kind: orca_delivery
+    why: >-
+      A worker in a new worktree, or started with --keep-open, stays open.
+      Reuse it, keep it for the user, or release it when no one will use its
+      chat.
+    delivery:
+      messages:
+        - id: m1
+          type: worker_done
+          body: a. b. c.
+          payload: { taskId: t1, dispatchId: d1, outcome: succeeded }
+      expected_dispatches: [{ task_id: t1, dispatch_id: d1, kept_open: true }]
+      processed: [m1]
       terminal_decisions: {}
-    expect: { ack_allowed: false, undecided_terminals: [d1] }
+    expect: { batch_handled: false, undecided_kept_open: [d1] }
 
   - name: recoverable_blocker_escalates_without_settling
     kind: orca_task_result
     why: >-
       A blocker the coordinator can clear (access, missing input, environment)
       must keep the attempt alive. Settling it as failed would end the Dispatch
-      and count a circuit-breaker strike for work that was never impossible.
+      and fail the Task for work that was never impossible.
     task_result: { status: BLOCKED, blocker_kind: RECOVERABLE_BLOCKER }
     expect: { use: escalation, settles: false, outcome: null }
 
@@ -315,8 +347,8 @@ cases:
     kind: orca_task_result
     why: >-
       A bare BLOCKED is escalated for classification rather than failed; a
-      wrong escalation costs one coordinator look, a wrong failure costs a
-      retry and a circuit-breaker strike.
+      wrong escalation costs one coordinator look, a wrong failure costs the
+      Task and a new routed attempt.
     task_result: { status: BLOCKED }
     expect: { use: escalation, settles: false }
 
@@ -343,6 +375,15 @@ cases:
     why: unverifiable is absence; absence never authorizes stop, abandon, retry or release.
     state: { liveness: unverifiable, liveness_reason: missing_status }
     expect: { action: KEEP_WAITING_OR_INSPECT }
+
+  - name: reported_failure_is_not_a_breaker_strike
+    kind: orca_recovery
+    why: >-
+      orca 1.4.262: only failed starts in one --retry-of chain count toward the
+      circuit breaker. A worker's own failed report goes back to stage routing
+      (excludeFailedModels).
+    state: { state: failed, failure_kind: reported, failed_starts: 2 }
+    expect: { action: ROUTE_NEXT_ATTEMPT, circuit_breaker_strike: false }
 
   - name: lost_mutation_response_goes_through_request_show
     kind: orca_recovery

@@ -421,45 +421,67 @@ test("the registry validator rejects unmarked or undated live_probe capability c
 
 // --- Wait protocol -----------------------------------------------------------
 
-test("orchestration check --wait is the completion waiter", () => {
-  assert.equal(classifyCompletionWaiter({ waiter: "ORCA_CHECK_WAIT", purpose: "WORKER_COMPLETION" }).compliant, true);
-  for (const waiter of ["TERMINAL_WAIT", "TERMINAL_READ_POLL", "SCHEDULE"]) {
+test("ending the turn and letting Orca wake you is the preferred completion waiter", () => {
+  const wake = classifyCompletionWaiter({ waiter: "ORCA_WAKE", purpose: "WORKER_COMPLETION" });
+  assert.equal(wake.compliant, true);
+  assert.equal(wake.preferred, true);
+  for (const waiter of ["TERMINAL_WAIT", "TERMINAL_READ_POLL", "SCHEDULE", "WATCH_SCRIPT"]) {
     const r = classifyCompletionWaiter({ waiter, purpose: "WORKER_COMPLETION" });
     assert.equal(r.compliant, false, waiter);
+    assert.match(r.required, /end your turn/);
   }
+});
+
+test("check --wait is only a fallback for a host Orca cannot wake", () => {
+  const fallback = classifyCompletionWaiter({ waiter: "ORCA_CHECK_WAIT", purpose: "WORKER_COMPLETION" });
+  assert.equal(fallback.compliant, true);
+  assert.equal(fallback.preferred, false);
+  const wakeable = classifyCompletionWaiter({ waiter: "ORCA_CHECK_WAIT", purpose: "WORKER_COMPLETION", wake_available: true });
+  assert.equal(wakeable.preferred_waiter, "ORCA_WAKE");
 });
 
 test("terminal wait is only for TUI readiness in low-level topology", () => {
   assert.equal(classifyCompletionWaiter({ waiter: "TERMINAL_WAIT", purpose: "TUI_READY" }).compliant, true);
 });
 
-test("a check --wait timeout is a checkpoint, and three empty waits enumerate", () => {
-  assert.equal(processDelivery({ timed_out: true, consecutive_empty_waits: 1 }).action, "CHECKPOINT_CONTINUE_WAITING");
+test("an empty result is a checkpoint that ends the turn; three empty fallback waits enumerate", () => {
+  assert.equal(processDelivery({ timed_out: true, consecutive_empty_waits: 1 }).action, "CHECKPOINT_END_TURN");
   assert.equal(processDelivery({ timed_out: true, consecutive_empty_waits: 3 }).action, "ENUMERATE_WORKER_LIST");
 });
 
-test("a delivery is acked only after every message and settled terminal is handled", () => {
+test("a batch is handled when every message is processed; no ack, finished workers auto-release", () => {
   const messages = [
     { id: "m1", type: "worker_done", payload: { taskId: "t1", dispatchId: "d1", outcome: "succeeded" }, body: "a. b. c." },
     { id: "m2", type: "question" },
   ];
   const expected = [{ task_id: "t1", dispatch_id: "d1" }];
-  const partial = processDelivery({ messages, expected_dispatches: expected, processed: ["m1"], terminal_decisions: { d1: "RELEASE" } });
-  assert.equal(partial.ack_allowed, false);
+  const partial = processDelivery({ messages, expected_dispatches: expected, processed: ["m1"] });
+  assert.equal(partial.batch_handled, false);
   assert.deepEqual(partial.unprocessed, ["m2"]);
-  const undecided = processDelivery({ messages, expected_dispatches: expected, processed: ["m1", "m2"], terminal_decisions: {} });
-  assert.equal(undecided.ack_allowed, false);
-  assert.deepEqual(undecided.undecided_terminals, ["d1"]);
-  const done = processDelivery({ messages, expected_dispatches: expected, processed: ["m1", "m2"], terminal_decisions: { d1: "RELEASE" } });
-  assert.equal(done.ack_allowed, true);
+  const done = processDelivery({ messages, expected_dispatches: expected, processed: ["m1", "m2"] });
+  assert.equal(done.batch_handled, true);
+  assert.deepEqual(done.auto_released, ["d1"]);
+  assert.equal(done.ack_required, false);
   // A valid worker_done settles the Task; no task-update --status completed.
   assert.equal(done.task_update_required, false);
 });
 
+test("a kept-open worker needs a reuse, keep-open or release decision", () => {
+  const messages = [{ id: "m1", type: "worker_done", payload: { taskId: "t1", dispatchId: "d1", outcome: "succeeded" }, body: "a. b. c." }];
+  const expected = [{ task_id: "t1", dispatch_id: "d1", kept_open: true }];
+  const undecided = processDelivery({ messages, expected_dispatches: expected, processed: ["m1"] });
+  assert.equal(undecided.batch_handled, false);
+  assert.deepEqual(undecided.undecided_kept_open, ["d1"]);
+  const decided = processDelivery({ messages, expected_dispatches: expected, processed: ["m1"], terminal_decisions: { d1: "RELEASE" } });
+  assert.equal(decided.batch_handled, true);
+});
+
 // --- Messaging: ask and follow-up ------------------------------------------
 
-test("a worker blocking question goes through orchestration ask", () => {
-  assert.equal(classifyOrchestrationMessaging({ actor: "WORKER", action: "ORCA_ASK" }).compliant, true);
+test("a worker blocking question goes through orchestration ask, then ends its turn", () => {
+  const ask = classifyOrchestrationMessaging({ actor: "WORKER", action: "ORCA_ASK" });
+  assert.equal(ask.compliant, true);
+  assert.equal(ask.next, "END_TURN");
   assert.equal(classifyOrchestrationMessaging({ actor: "WORKER", action: "LOCAL_QUESTION_TUI" }).compliant, false);
 });
 
@@ -475,6 +497,17 @@ test("coordinator follow-up to a tracked worker uses send --to dispatch:<id>", (
   const r = classifyOrchestrationMessaging({ actor: "COORDINATOR", action: "TERMINAL_SEND", tracked_worker: true });
   assert.equal(r.compliant, false);
   assert.equal(r.reason_code, "TERMINAL_SEND_TO_TRACKED_WORKER");
+});
+
+test("send reaches a finished worker as a follow-up Task, except on a paired server", () => {
+  assert.equal(classifyOrchestrationMessaging({ actor: "COORDINATOR", action: "SEND_TO_DISPATCH", worker_finished: true }).compliant, true);
+  const remote = classifyOrchestrationMessaging({ actor: "COORDINATOR", action: "SEND_TO_DISPATCH", worker_finished: true, paired_server: true });
+  assert.equal(remote.reason_code, "SEND_TO_FINISHED_REMOTE_WORKER");
+});
+
+test("a watch script's plain check takes the agent's mail", () => {
+  assert.equal(classifyOrchestrationMessaging({ actor: "COORDINATOR", action: "WATCH_SCRIPT_CHECK" }).reason_code, "WATCH_SCRIPT_TAKES_MAIL");
+  assert.equal(classifyOrchestrationMessaging({ actor: "COORDINATOR", action: "WATCH_SCRIPT_CHECK", peek: true }).compliant, true);
 });
 
 test("lifecycle messages never target groups", () => {
@@ -500,25 +533,43 @@ test("a worker parked on a human-only prompt is healthy, not failed", () => {
   assert.equal(decideWorkerRecovery({ liveness: "live", agent_wait: { evidence: "prompt-text" } }).action, "HEALTHY_WAITING_ON_HUMAN");
 });
 
-test("proven exit follows the fleet row's nextAction", () => {
+test("proven exit or a lost worker follows the fleet row's next", () => {
   assert.equal(decideWorkerRecovery({ liveness: "exited", next_action: ["orca", "orchestration", "worker-stop"] }).action, "FOLLOW_NEXT_ACTION");
+  assert.equal(decideWorkerRecovery({ liveness: "lost" }).action, "FOLLOW_NEXT_ACTION");
 });
 
-test("retry needs a proven failure, explicit placement, and stops at the circuit breaker", () => {
-  const retry = decideWorkerRecovery({ state: "failed", consecutive_failures: 1 });
+test("retry of a failed start needs explicit placement and stops at three failed starts", () => {
+  const retry = decideWorkerRecovery({ state: "failed", failed_starts: 1 });
   assert.equal(retry.action, "RETRY_WITH_RETRY_OF");
   assert.equal(retry.placement_inherited, false);
-  assert.equal(decideWorkerRecovery({ state: "failed", consecutive_failures: 3 }).action, "CIRCUIT_BROKEN");
+  assert.equal(decideWorkerRecovery({ state: "failed", failed_starts: 3 }).action, "CIRCUIT_BROKEN");
+});
+
+test("a worker's own failed report is routed again and is not a breaker strike", () => {
+  const r = decideWorkerRecovery({ state: "failed", failure_kind: "reported", failed_starts: 2 });
+  assert.equal(r.action, "ROUTE_NEXT_ATTEMPT");
+  assert.equal(r.circuit_breaker_strike, false);
+});
+
+test("an escalation with stopReason is steered, retried or reported", () => {
+  assert.equal(decideWorkerRecovery({ state: "stopped_without_worker_done" }).action, "STEER_RETRY_OR_REPORT");
+});
+
+test("explicit user cancellation uses the guarded worker-stop", () => {
+  assert.equal(decideWorkerRecovery({ user_cancelled: true, liveness: "unverifiable" }).action, "GUARDED_WORKER_STOP");
 });
 
 test("outcome_unknown is inspected before an explicit stop or abandon", () => {
   assert.equal(decideWorkerRecovery({ state: "outcome_unknown" }).action, "INSPECT_THEN_EXPLICIT_STOP_OR_ABANDON");
 });
 
-test("an accepted settlement is reused, retained or released - never terminal close", () => {
+test("an accepted settlement auto-releases; a kept-open one is reused, kept or released - never terminal close", () => {
   const r = decideWorkerRecovery({ state: "settled" });
-  assert.equal(r.action, "REUSE_RETAIN_OR_RELEASE");
+  assert.equal(r.action, "AUTO_RELEASE");
   assert.ok(r.forbidden.includes("terminal_close"));
+  const kept = decideWorkerRecovery({ state: "settled", kept_open: true });
+  assert.equal(kept.action, "REUSE_KEEP_OPEN_OR_RELEASE");
+  assert.ok(kept.forbidden.includes("terminal_close"));
   const pending = decideWorkerRecovery({ release_status: "release_pending" });
   assert.equal(pending.action, "FOLLOW_RELEASE_RECEIPT");
   assert.ok(pending.forbidden.includes("terminal_close"));

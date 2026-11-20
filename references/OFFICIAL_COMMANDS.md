@@ -11,8 +11,11 @@ live `worker-start` probes (Codex, Antigravity); re-verified **2026-10-19** agai
 `orca 1.4.229` (compact guide + `--reference` files, local `--help`, one bounded
 Antigravity `worker-start --model` probe); re-verified **2026-10-30** against
 `orca 1.4.243` (compact guide, `coordinator-loop` / `worker-contract` references,
-local `worker-start` / `worker-list` / `check --help`; no new live probe) — see
-the Orca section.
+local `worker-start` / `worker-list` / `check --help`; no new live probe); re-verified
+**2026-11-19** against `orca 1.4.262` (new wake-driven guide and its five references,
+local `--help` for check / worker-start / worker-list / worker-show / worker-read / ask /
+send / worker-keep-open / worker-release / inbox; no new live probe) — see the Orca
+section.
 
 Provider-native **resource probe** invocations (Codex `/status`, Claude
 `/usage`, Antigravity `agy --print "/usage" --output-format json`) — verified
@@ -48,10 +51,10 @@ gh repo create --help
 
 | Tool | Version | 來源 |
 |---|---|---|
-| Orca runtime | 1.4.243 | `orca --version`（2026-10-30 重新核對 orchestration guide；先前 1.4.229、1.4.209、1.4.192） |
-| Codex CLI | 0.165.0 | `codex --version`（2026-10-30；先前 0.151.0） |
-| Claude Code | 2.1.252 | `claude --version` |
-| Antigravity CLI | 1.4.9 | `agy --version`（2026-10-30；先前 1.1.24、1.1.22） |
+| Orca runtime | 1.4.262 | `orca --version`（2026-11-19 重新核對 orchestration guide；先前 1.4.243、1.4.229、1.4.209、1.4.192） |
+| Codex CLI | 0.169.0 | `codex --version`（2026-11-19；先前 0.165.0、0.151.0） |
+| Claude Code | 2.1.327 | `claude --version`（2026-11-19；先前 2.1.252） |
+| Antigravity CLI | 1.5.11 | `agy --version`（2026-11-19；先前 1.4.9、1.1.24、1.1.22） |
 | GitHub CLI | 2.92.0 | `gh --version` |
 
 ---
@@ -61,10 +64,10 @@ gh repo create --help
 **來源優先序**（命令行為衝突時以 installed runtime 為準）：
 
 ```text
-1. orca skills get orchestration            ← 與已安裝版本配對的 compact kernel
+1. orca skills get orchestration            ← 與已安裝版本配對的 guide（抓一次）
    orca skills get orchestration --reference references/<file>.md
-                                             ← 只在 kernel 指名的 action gate 讀
-                                               （--references 列名稱；--full 為 fallback）
+                                             ← 只在 guide 的 References 表指名的情境讀
+                                               （--references 列名稱）
 2. orca orchestration <verb> --help
 3. https://www.onorca.dev/docs/cli/orchestration
 4. 本 pack 的快取文件（本檔、WORKFLOW_POLICY.md）
@@ -79,7 +82,8 @@ managed WSL session 匯出）；dev checkout（有 `ORCA_DEV_REPO_ROOT`）用 `o
 
 本節依 **orca 1.4.209**（2026-09-24）驗證，**orca 1.4.229**（2026-10-19）重新驗證
 guide 結構、列舉與 Antigravity launch，**orca 1.4.243**（2026-10-30）重新核對 guide 與
-`--help`（無新 live probe）。Normative 協議（wait / worker_done /
+`--help`，**orca 1.4.262**（2026-11-19）重新核對 guide 與 `--help`（wake-driven
+coordinator；無新 live probe）。Normative 協議（wait / worker_done /
 ask / follow-up / recovery）見 [`../policies/WORKFLOW_POLICY.md`](../policies/WORKFLOW_POLICY.md)
 的 `ORCA_WORKER_DISPATCH_REQUIRED` 與 *Orca orchestration 協議*；本節只記命令與實測。
 
@@ -90,10 +94,30 @@ orca status --json
 orca orchestration run-create --objective "<objective>" --json
 orca orchestration worker-start --spec "<self-contained task>" --worktree current \
   --agent codex --model <model> --effort <effort> --json          # 或 --task <task_id>
+# 同一波的獨立 worker 全部啟動後：結束回合，Orca 會喚醒 coordinator
+# 只有 host 無法被喚醒時的 fallback（一次原生阻塞，不縮短 window）：
 orca orchestration check --wait --types "worker_done,escalation,question" --timeout-ms 900000 --json
-orca orchestration worker-release --dispatch <dispatch_id> --json   # 結算後三擇一之一
-orca orchestration check --ack <delivery_id> --json
+orca orchestration inbox --terminal run:<run_id> --limit 50 --full   # 失去脈絡時找已處理的信
 ```
+
+**orca 1.4.262 變更（2026-11-19）**——wake-driven coordinator：
+
+| 項目 | 1.4.243 以前 | 1.4.262 |
+|---|---|---|
+| 等待 worker | `check --wait --timeout-ms 900000`；三次空 wait 後列舉 | 啟動 worker 後**結束回合**，Orca 喚醒（chat 直接收信；terminal 的喚醒提示指名要跑的 `check`）。**禁止**輪詢與 watch script |
+| 收信 | 處理完整批再 `--ack <delivery_id>` | 一般 `check` 自動標記整批已處理；`--ack` 只給舊版 Orca。watch script 只能 `--peek`，否則會拿走 agent 的信 |
+| 完成後的 worker | reuse / `worker-retain` / `worker-release` 三擇一，`reclaimable` 清空才結束 | 被接受的 `worker_done` 約 2 分鐘後自動 release（`autoReleaseAt`）。新 worktree 與 `--keep-open` 的 worker 保持開啟；`worker-retain` 改名 `worker-keep-open` |
+| 熔斷 | 同一 Task 連續失敗三次 | 同一條 `--retry-of` 鏈**啟動**失敗三次；worker 自己回報的 `failed` 不計入 |
+| worker 的 `ask` | 阻塞 `--timeout-ms`，逾時 `--resume` | 立即返回，worker 結束回合，Orca 以信件送回答案（`--wait` / `--resume` 仍可阻塞，每次最多 1800000 ms） |
+| `send --to dispatch:` | 只對工作中的 worker | 任何狀態：已完成的 worker 收到後成為 follow-up Task（paired server 例外） |
+
+另有：`worker-start --spec-file <path|->`（spec 免 shell escape，PowerShell 尤其有用）、
+`worker-start --keep-open`、`worker-start --terminal <handle>` 可把 Task 交給**非 Orca 啟動**的
+terminal / chat、`orchestration deny`（拒絕 worker 的 permission prompt，worker 繼續）、
+`--spec` 且沒有 bound Run 時自動建立並綁定 Run、`--retry-request <id>` 回放原結果、
+`--full` 印出完整紀錄（預設是 concise view）。`--model` 另支援 Grok 與 Pi。guide 的
+`worker-contract` 與 `legacy-contract-migration` reference 已移除，worker 一律照注入的
+preamble。
 
 Task spec 必須自足並寫明 Target / Change / Constraints / Ownership / Observable
 acceptance。`--spec` 一次建立 Task 與其 attempt；有相依或重試已知 Task 時用
@@ -180,7 +204,7 @@ terminal 沒有被辨識的 agent。
 ### `--timeout-ms` 是輪詢窗口，不是 worker 的完成期限
 
 `orca terminal wait` 在本 pack 只用於 custom topology 的 **TUI-ready** 等待；worker
-completion 一律 `orchestration check --wait`。任何 wait 的逾時都只表示
+completion 一律由 Orca 喚醒（host 無法被喚醒時才用 `orchestration check --wait`）。任何 wait 的逾時都只表示
 「醒來重新觀察一次」，不是失敗，也不是 worker 的期限。語意見
 [`policies/WORKFLOW_POLICY.md`](../policies/WORKFLOW_POLICY.md) 的
 Execution lifecycle semantics。
@@ -324,7 +348,7 @@ Session lifecycle and cleanup 定義了 `ACTIVE` / `PARKED` / `SUPERSEDED` /
 
 | Terminal 歸屬 | Inventory | 收尾 |
 |---|---|---|
-| `WORKER_START`（supervised） | `orca orchestration worker-list [--run <run_id>] [--include-remote] --json`（1.4.229 預設 bound Run；每頁 100，`page.hasMore` 時以 `--cursor <page.nextCursor>` 續讀）；`--terminal-state reclaimable` 列出仍欠決定者 | 結算後三擇一：reuse（`worker-start --task <next> --terminal <handle>`）、`worker-retain --dispatch <id>`、`worker-release --dispatch <id>`。**不得**以 `terminal close` 代替 release；回條 `release_pending` / `release_unknown` 時照回條處置 |
+| `WORKER_START`（supervised） | `orca orchestration worker-list [--run <run_id>] [--include-remote] --json`（預設 bound Run；每頁 100，以 `--cursor <nextCursor>` 續讀）；`--terminal-state reclaimable` 的列若有 `resource.autoReleaseAt` 會自動 release | 1.4.262 起被接受的 `worker_done` 約 2 分鐘後自動 release。保持開啟的（新 worktree、`--keep-open`、使用者保留）才需決定：reuse（`worker-start --task <next> --terminal <handle>`）、`worker-keep-open --dispatch <id>`（舊名 `worker-retain`）、或 `worker-release --dispatch <id>`。**不得**以 `terminal close` 代替 release；回條 `release_pending` / `release_unknown` 時照回條處置 |
 | `CUSTOM_DISPATCHED_WORKER`（operator-owned） | `worker-list` 顯示該 lane 為 `unsupervised`；terminal 本身用 `orca terminal list --json` | 已接受的 `worker_done` 之後，由 operator `orca terminal close --terminal <handle> [--tab] --json`（`worker-release` 對它不做 process action） |
 | `LIGHTWEIGHT_TERMINAL_PROMPT` / 其他 operator terminal | `orca terminal list [--worktree <sel>] --json` | `orca terminal close --terminal <handle> [--tab] --json` |
 
@@ -471,6 +495,9 @@ Terra 依 human decision 自 registry 0.7 移除（catalog 仍有 `gpt-5.6-terra
 Cache 也列出 `gpt-6-astra`（未採用）。
 2026-10-30（codex-cli 0.165.0）：cache 新增 `gpt-6.1-terra`（effort low…max，另有 `ultra`）。
 評估後**未採用**，見 `../policies/registry-decisions/2026-10-30-gpt-6-1-terra-and-gemini-4-carbon.md`。
+2026-11-19（codex-cli 0.169.0）：cache 新增 `gpt-6.2-sol`（列為 priority 1）與 `gpt-6.2-astra`；
+`gpt-6.1-sol` 改標為 previous generation。registry 0.11 **兩者都未採用**（6.2 Sol 暫緩、
+6.2 Astra 成本過高），見 `../policies/registry-decisions/2026-11-19-gemini-4-hydrogen-neon.md`。
 這是 **provisional-local** 佐證，不是權威的 model discovery endpoint——Codex CLI 未提供
 等同 `agy models` 的列表命令。維持 `evidence_status: provisional`，見
 `references/MODEL_EVIDENCE.md`。
@@ -496,6 +523,10 @@ claude -p --max-turns 3 "query"
 `claude-sonnet-5-5`、`--model opus` 回報 `claude-opus-5-5`，即 `Sonnet → Sonnet 5.5`、
 `Opus → Opus 5.5`。2026-10-12（Claude Code 2.1.296）：`--model haiku` 回報
 `claude-haiku-5-5`（contextWindow 1M、maxOutputTokens 128k），即 `Haiku → Haiku 5.5`。
+2026-11-19（Claude Code 2.1.327）重新 probe：opus / sonnet / haiku 仍為 5.5。`--help` 新列
+`fable` alias（Fable 5.2），但本帳號回 *"You're out of usage credits"*——Fable 走 usage
+credits，不在訂閱額度內，registry 以 `runtime_adapters.claude_cli.excluded_models` 排除，
+**不得**派工。
 `--model` **只傳 catalog alias**：
 
 | Routing intent | `--model` | 建議用途 |
@@ -678,6 +709,15 @@ process **exit code 仍為 0**，JSON `status` 為 `ERROR`——launch probe 必
 Gemini 一樣以 id 後綴表示 effort。上面 4.6 的 `--effort` 拒絕紀錄因此只剩歷史意義；
 adapter 的 effort mode `NONE` 例外目前沒有任何 live model 適用。Claude 5.5 經 agy 的
 launch 尚未 probe。Gemini 與 GPT-OSS 的 id 不變。
+
+**Catalog 變動（2026-11-19，`agy 1.5.11`）**：新增 `gemini-4-neon-{low,medium,high,xhigh}`、
+`gemini-4-hydrogen-{low,medium,high,xhigh}`（Gemini 3.8 Flash 的後繼）、
+`gemini-pro-orchestrator-neon`（Orchestrator (Neon)）與 `gemini-pro-orchestrator-g1-pro`
+（Orchestrator (Argon)）。effort 後綴多了 `xhigh`。`agy -p --model gemini-4-hydrogen-low` 與
+`gemini-4-neon-low` 皆回應並自報正確模型。registry 0.11：`AUTO_GEMINI` 先找
+`auto_gemini_models`（`gemini-4-hydrogen`），找不到才退回 `gemini-<n>-flash`；Orchestrator
+兩個 id 列在 `excluded_models`——它們在 Antigravity 內自行分派子 agent，脫離 Orca 監督，
+**不得**派工。Gemini 4 Carbon 仍不在清單上。
 
 **Live probe（2026-09-18，`agy 1.2.6`，Router 目標 Gemini 3.8 Flash / medium）**：
 `agy -p "<prompt>" --model gemini-3.8-flash-medium --effort medium --output-format json`

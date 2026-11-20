@@ -106,10 +106,10 @@ architecture / security / database specialist 一律套用
 
 | 誰 | 要做什麼 | 用 |
 |---|---|---|
-| Coordinator | 等 worker 完成 | `check --wait --types "worker_done,escalation,question" --timeout-ms 900000` |
-| Coordinator | 對執行中的 worker 追加指示 | `send --to dispatch:<dispatch_id>`（**不用** `terminal send`） |
+| Coordinator | 等 worker 完成 | 啟動同一波所有 worker 後**結束回合**，Orca 會喚醒你（orca 1.4.262）。只有無法被喚醒的 host 才用一次 `check --wait --types "worker_done,escalation,question" --timeout-ms 900000`。**不得**輪詢或跑 watch script |
+| Coordinator | 對 worker 追加指示 | `send --to dispatch:<dispatch_id>`，任何狀態都可（已完成的 worker 收到後成為 follow-up Task）；**不用** `terminal send` |
 | Coordinator | 回答 worker 的問題 | `reply --id <message_id>`（不要為此開 gate） |
-| Worker | 需要 coordinator 決定 | `ask`；逾時用 `ask --resume <message_id>`，不重問；不開本地問答 TUI |
+| Worker | 需要 coordinator 決定 | `ask --question ...` 後**結束回合**，Orca 以信件送回答案；已有 pending question 不重問；不開本地問答 TUI |
 | Worker | 收 coordinator 的指示 | 自然檢查點與送 `worker_done` 前跑 `check --terminal <handle>`；`consumer_fenced` → 停，不送 `worker_done` |
 | Worker | 回報完成 | `worker_done` **恰好一次**：`--task-id`、`--dispatch-id`、`--outcome succeeded|failed`、三句摘要，詳細報告用 `--report-path`。`failed` 只給終止性失敗 |
 | Worker | 被卡住但還能繼續 | `send --type escalation`（coordinator 可解）或 `ask`（要人決定）；**不送** `worker_done` |
@@ -238,12 +238,14 @@ total runtime != stall duration
 slow != blocked
 ```
 
-等 supervised worker 一律用
-`orca orchestration check --wait --types "worker_done,escalation,question" --timeout-ms 900000 --json`：
-原生阻塞，逾時只是 checkpoint。整批訊息都處理完、每個已結算 worker 的 terminal 都
-決定 reuse / retain / release 之後才 `--ack`；連續三次空 wait 改看
-`worker-list --include-remote`（讀完所有頁，依 `projection.attention.requiresAction`
-與 `projection.nextAction` 行事；`none` 就回去 `check --wait`）。`terminal wait` 只用於 custom topology 的
+等 supervised worker：啟動同一波所有 worker 後**結束回合**，由 Orca 喚醒（orca 1.4.262）。
+無法被喚醒的 host 才用一次原生阻塞的
+`orca orchestration check --wait --types "worker_done,escalation,question" --timeout-ms 900000 --json`，
+逾時只是 checkpoint。`check` 會自動標記整批已處理（不需 `--ack`），下一次 check 前整批
+都要處理完。已完成的 worker 約 2 分鐘後自動關閉；只有新 worktree 或 `--keep-open` 的
+worker 需要決定 reuse / keep-open / release。失去脈絡時用
+`inbox --terminal run:<run_id> --limit 50`；看 fleet 用 `worker-list --run <id> --include-remote`
+（讀完所有頁，照每列的 `next`）。`terminal wait` 只用於 custom topology 的
 TUI-ready，不當 completion waiter。`unverifiable` liveness 是缺席，**不授權** stop /
 retry / release。
 
@@ -384,7 +386,7 @@ Worker / Reviewer 結束時依 `return_profile` 回報（語意見 [`WORKFLOW_PO
 **只有 `PASS`（→ `succeeded`）與終止性失敗（`TERMINAL_FAIL` → `failed`）會送
 `worker_done`。** 其餘都**不結算**：需要人決定 → `ask`；coordinator 可解的阻塞 →
 escalation；等相依或等 coordinator 動作 → message / escalation。沒分類的 `BLOCKED`
-當成可恢復、送 escalation，不要直接 `failed`（那會結束 attempt 並吃一次熔斷）。
+當成可恢復、送 escalation，不要直接 `failed`（那會結束 attempt 並讓 Task 失敗）。
 有效的 `worker_done` 自動結算 Task，不再 `task-update --status completed`。
 
 **預設（INTERNAL_COMPACT）：** 一般成功之內部執行採用精簡格式：

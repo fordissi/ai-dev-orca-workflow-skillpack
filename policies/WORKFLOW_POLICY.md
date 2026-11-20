@@ -265,7 +265,7 @@ terminal create → handle → launch → TERMINAL_STARTED → MODEL_LAUNCHED
 → WORKER_ACTIVE → terminal send → terminal wait → handoff → settle terminal
 ```
 
-新（supervised-first，依 installed orca 1.4.243 orchestration guide（2026-10-30 核對）；Antigravity 部分 2026-10-19 live probe，orca 1.4.229）：
+新（supervised-first，依 installed orca 1.4.262 orchestration guide（2026-11-19 核對）；Antigravity 部分 2026-10-19 live probe，orca 1.4.229）：
 
 ```text
 Router → runtime_adapter / provider / exact_model / effort
@@ -287,9 +287,9 @@ Router → runtime_adapter / provider / exact_model / effort
   │
   ▼
 MODEL_LAUNCHED → WORKER_ACTIVE
-  → coordinator: orchestration check --wait（見下方 wait protocol）
+  → coordinator: 結束回合，Orca 喚醒（見下方 wait protocol）
   → worker_done（TASK_ID + DISPATCH_ID + outcome）→ COMPLETED
-  → completion accounting：reuse / worker-retain / worker-release
+  → 自動 release（autoReleaseAt）；保持開啟的才需 reuse / keep-open / release
 ```
 
 | Path | 來源 | 分類 | 可否滿足本不變式 |
@@ -354,13 +354,16 @@ Runtime support matrix 記在 [`MODEL_REGISTRY.yaml`](MODEL_REGISTRY.yaml) 的
 
 ### Orca orchestration 協議（coordinator ↔ worker）
 
+依 installed **orca 1.4.262**（2026-11-19 核對）。1.4.262 起 coordinator 是
+**wake-driven**：啟動 worker 後**結束回合**，由 Orca 喚醒；不再阻塞等待、不再 `--ack`、
+已完成的 worker 會自行關閉。
+
 來源優先序（命令行為衝突時，以 installed runtime 對應文件為準）：
 
 ```text
-1. installed-version:  orca skills get orchestration            （compact kernel）
+1. installed-version:  orca skills get orchestration            （guide，抓一次即可）
                        + orca skills get orchestration --reference references/<file>.md
-                         （只在 kernel 指名的 action gate 讀該份；--references 列名稱；
-                          CLI 拒絕 --reference 時才用 --full 一次）
+                         （只在 guide 的 References 表指名的情境讀該份；--references 列名稱）
 2. local:              orca orchestration <verb> --help
 3. upstream docs:      https://www.onorca.dev/docs/cli/orchestration
 4. skillpack cached docs（本文件、OFFICIAL_COMMANDS.md）
@@ -372,32 +375,54 @@ Runtime support matrix 記在 [`MODEL_REGISTRY.yaml`](MODEL_REGISTRY.yaml) 的
   細節見 [`../references/OFFICIAL_COMMANDS.md`](../references/OFFICIAL_COMMANDS.md)。
 - **`--model` 照常傳**：installed guide 要求「使用者指名才傳 `--model`」；registry 的選模
   就是人類指名，所以 Router 照常帶 `--model` / `--effort`，省略仍是 `DEFAULT_FALLBACK_RISK`。
+- **仍用 Orca worker**：guide 的描述說「其他情況優先用自己的 subagent」。本 pack 的
+  `ORCA_WORKER_DISPATCH_REQUIRED` 優先：implementation / review 類工作需要其他 provider
+  （Codex、Gemini）與可追蹤的 Task/Dispatch，一律走 Orca worker。
 
-#### Wait protocol（coordinator）
+#### Wait protocol（coordinator）——結束回合，等 Orca 喚醒
 
 ```text
-orca orchestration check --wait --types "worker_done,escalation,question" --timeout-ms 900000 --json
+orca orchestration worker-start --spec "<task>" --worktree current --agent <a> --model <m> [--effort <e>] --json
+（同一波所有獨立 worker 都啟動後）→ 結束回合
 ```
 
-- 這是 supervised worker 的**唯一** completion waiter：原生阻塞，每 15 秒往 stderr
-  送 keepalive，stdout 只有最終結果，符合 `NO_LLM_BUSY_POLLING` 的 native watch。
-- 一個 Delivery 是整批 FIFO，未 ack 前會重送：**每則訊息都處理完**、每個已結算
-  worker 的 terminal 都決定下一個 owner（reuse / retain / release）之後，才
-  `--ack <delivery_id>`。`--types` 只決定何時喚醒，不授權略過較舊的訊息（回傳的
-  Delivery 永遠是整批，不依 type 過濾）。多個 `--wait` 等同一個 inbox 時會拿到同一個
-  Delivery，重複 `--ack` 是 no-op。
-- Timeout 或空結果是 **checkpoint，不是 failure**；連續三次空 wait 後改為
-  `worker-list --include-remote --json` 列舉（預設即 bound Run；`--run <run_id>`
-  覆寫；回條 `scope.source` 為 `flag` / `bound` / `all`——呼叫端沒有 bound Run 時列的是
-  **所有** Run，先確認 scope 再行事）。每列依 `projection.attention.categories`、
-  `projection.attention.requiresAction` 與字面的 `projection.nextAction` argv 行事。
-  列表新到舊、每頁 100：`page.hasMore` 為真時以 `--cursor <page.nextCursor>`
-  續讀到底，**不得**只看第一頁。`nextAction` 為 `none` 時沒有 argv 可跑：讀
-  `liveness.reason`，回到 `check --wait`。缺席永遠不產生 argv。
-- `terminal wait` **只用於** low-level topology 的 TUI-ready 等待，不再當 worker
-  completion waiter；`terminal read` 輪詢與 Schedule 同樣不行。
+- **唯一首選的 completion waiter 是 Orca 喚醒**（`ORCA_WAKE`）。"Report back"、「做完
+  告訴我」也一樣是結束回合；Orca 會在 worker_done / escalation / question 時叫醒
+  coordinator。在 chat 裡每則訊息完整送達、直接處理；在 terminal 裡喚醒提示會指名
+  要跑的 `check` 命令，照跑。
+- **Fallback**：host 無法被 Orca 喚醒（coordinator 不在 Orca terminal/chat 裡）時，才用
+  **一次**原生阻塞的
+  `check --wait --types "worker_done,escalation,question" --timeout-ms 900000 --json`；
+  不得縮短 window 迴圈。符合 `NO_LLM_BUSY_POLLING`。
+- **禁止**輪詢與 watch script：script 的一般 `check` 會**拿走** coordinator 的信，Orca
+  就沒有東西能叫醒它。真的需要旁觀時只能 `check --peek`，且不得 `--ack`。
+- 一次 `check` 回傳整批 FIFO 並**自動標為已處理**（1.4.262 起不需 `--ack`；`--ack` 只
+  給舊版 Orca）。下一次 `check` 前**整批都要處理完**。`--types` 只決定何時喚醒，回傳的
+  批次永遠是整批。
+- Timeout 或空結果是 **checkpoint，不是 failure**：結束回合，等 Orca 喚醒。fallback 連續
+  三次空 wait 後，跑 `worker-list --run <run_id> --include-remote --json`（每頁讀到底，
+  `--cursor <nextCursor>`；回條 `scope.source` 為 `flag` / `bound` / `all`），照每列的
+  `next` 行事；沒有 `next` 就回到結束回合。
+- 失去脈絡時：`orca orchestration inbox --terminal run:<run_id> --limit 50 --full` 列出
+  `check` 已處理過的信。
+- 收到 `worker_done` 不要重跑 worker 的檢查；只有出現缺口或矛盾才補驗。
+- `terminal wait` **只用於** low-level topology 的 TUI-ready 等待；`terminal read`
+  輪詢與 Schedule 都不是 completion waiter。
+
+#### 收到喚醒時（coordinator）
+
+- `question`：答案可由 task 或使用者指示推得時，`reply --id <message_id> --body "<answer>"`；
+  否則先問使用者。不要為了回答 worker 的 ask 而建立 gate。
+- `escalation` 帶 `stopReason`：worker 停了但沒送 `worker_done`——以 `send` 引導、
+  stop 後 retry，或回報使用者。liveness 為 `exited` / `lost`：worker 已不在——retry
+  或回報使用者。
+- `worker_done`：驗證它屬於預期的 active Dispatch 後接受；它會自動結算 Task。
+  **不得**把回報 `failed` 的 Task 標成 completed。
+- 每個 Dispatch 都結算後，逐 Task 回報使用者：outcome、證據、未解 blocker。
 
 #### `worker_done` protocol（worker）
+
+worker 一律照注入的 preamble 行事（preamble 帶有正確的 `--from` 與 lifecycle IDs）：
 
 ```text
 orca orchestration send --from <handle> --dispatch-capability <cap> --type worker_done \
@@ -406,12 +431,14 @@ orca orchestration send --from <handle> --dispatch-capability <cap> --type worke
   [--files-modified "<real paths>"] [--report-path <path>]
 ```
 
-- **恰好一次**，由被派工的 terminal 送出；`--task-id` 與 `--dispatch-id` 都必填
+- **恰好一次**，由被派工的 pane 送出；`--task-id` 與 `--dispatch-id` 都必填
   （防止 stale retry 結算錯的 Dispatch），`--outcome` 必填，失敗不得只寫在 prose。
+  PowerShell 下用這些旗標，不要手寫 `--payload` JSON（引號會被吃掉）。
 - `--body` 為簡短摘要；完整報告（skillpack `TASK_RESULT` / `INTERNAL_COMPACT`）寫入
-  `--report-path`。
-- **只有兩種狀態會結算 Dispatch**。`failed` 會結束該 attempt 並計入三次熔斷，所以
-  只保留給「這個 dispatch 已終止性地無法完成」：
+  `--report-path`。回報 effort 時取 dispatch 的 `--effort` 或 process argv，**不要**用
+  數值 `reasoning_effort`（不是 0–100 刻度；claude-opus-5-5：low=5、medium=10、high=15、xhigh=40）。
+- **只有兩種狀態會結算 Dispatch**。`failed` 會結束該 attempt 並讓 Task 失敗，所以只保留給
+  「這個 dispatch 已終止性地無法完成」（1.4.262 起它**不**計入熔斷，熔斷只算啟動失敗）：
 
   | TASK_RESULT / blocker kind | 送什麼 | 結算？ |
   |---|---|---|
@@ -423,59 +450,72 @@ orca orchestration send --from <handle> --dispatch-capability <cap> --type worke
 
   沒標 blocker kind 的 `BLOCKED` 一律視為 recoverable：送 escalation、**不結算**，
   由 coordinator 分類後再決定。誤送一次 escalation 只多一次 coordinator 檢視；誤結算為
-  `failed` 則要付出一次 retry 與一次熔斷計數。`consumer_fenced` 的規則不變：已被 fence
+  `failed` 則要付出這個 Task 與一次重新路由。`consumer_fenced` 的規則不變：已被 fence
   的 worker 停止，不送任何 `worker_done`。
 - 有效的 `worker_done` 會自動結算 Task 與 Dispatch——**不要**再 `task-update
-  --status completed`。coordinator 驗證它屬於預期的 active Dispatch 才接受。
+  --status completed`。
 - 送出後結束該回合並 idle，不輪詢、不關自己的 terminal、不開新工作。
 
 #### Ask protocol（worker 阻塞問題）
 
-- 需要 coordinator 回答時一律 `orca orchestration ask`（附 `--timeout-ms`）；**不得**
-  讓 worker 長時間停在 coordinator 看不到的本地互動式問答 TUI。
-- `ask` 逾時會留下一個 durable pending question：以 `ask --resume <message_id>` 續等，
-  **不得**重新問一次。coordinator 以 `reply --id <message_id>` 回答；不要為了回答
-  worker 的 ask 而建立 gate（gate 只給 coordinator 自己的 Task-DAG 決策）。
+- 需要 coordinator 回答時一律 `orca orchestration ask --question "<text>"`；它**立即返回**，
+  worker 隨即**結束回合**，Orca 以信件把答案送回並喚醒它。**不得**讓 worker 停在
+  coordinator 看不到的本地互動式問答 TUI。
+- 已有 pending question 時**不得**重問：結束回合等答案，或以 `ask --resume <message_id>`
+  阻塞續等（`--timeout-ms` 1–1800000，逾時 question 仍保留）。
 
-#### Mid-flight instruction 與 worker 端 check
+#### Follow-up、worker 端 check、helper
 
-- 對被追蹤 worker 的後續指示一律
-  `orca orchestration send --to dispatch:<dispatch_id> --subject ... --body ...`；
-  **不再**用 `terminal send` 做 tracked-worker follow-up（它繞過 durable inbox）。
+- 對 worker 的後續指示一律
+  `orca orchestration send --to dispatch:<dispatch_id> --subject ... --body ...`，
+  **任何狀態**都適用：工作中的 worker 在本回合結束時收到；已完成或已關閉的 worker
+  收到後成為 follow-up Task、以 `worker_done` 回報（回條會說是哪一種）。例外：paired
+  server 上已完成的 worker 拒收，改以 `worker-start --on <server>` 開新工作。
+  **不得**用 `terminal send` 或直接操作 worker terminal 引導它。
 - `send` 成功只證明 durable enqueue，不證明對方已讀。worker 在自然檢查點（開新檔前、
   測試後）與送 `worker_done` 前各跑一次 `check --terminal <handle> --json`；每批處理完
-  就 `check --terminal <handle> --ack <delivery_id> --json`（會回下一批），**重複到
-  `count` 為 0**——未 ack 的批次會一直重送並蓋住較新的訊息。
-- Worker 不得 `run-use` 綁定自己所屬的 Run 或其上層（已綁定的 no-op 除外），也不得
-  `--takeover-legacy`。Worker 可在自己的 Run 上以 `worker-start --spec` 啟動 helper
-  （不 `run-create`）：helper 向該 worker 回報、在 `worker-list` 帶 `creatorDispatchId`，
-  受 `nested_worker_depth_exceeded` 限制（新 Run 不重置 depth），且照樣適用
-  `ORCA_WORKER_DISPATCH_REQUIRED` 與 registry 選模。
+  再 check 下一批（1.4.262 起不需 `--ack`）。
+- Worker 不得 `run-use` 綁定自己所屬的 Run 或其上層（已綁定的 no-op 除外）。Worker 可在
+  自己的 Run 上以 `worker-start --spec` 啟動 helper（不 `run-create`）：helper 向該 worker
+  回報，受 `nested_worker_depth_exceeded` 限制，且照樣適用 `ORCA_WORKER_DISPATCH_REQUIRED`
+  與 registry 選模。
+- 多個 Run：後來的 `run-create` 不會取代先前的 Run（它們的信仍會喚醒你），但沒帶
+  `--run` 的命令用最新的 Run；操作舊 Run 時帶 `--run <id>`。`run-use` 只保留它指名的 Run。
 - `check` 回 `consumer_fenced`：此 process 已不擁有該 Dispatch——停止，**不送**
   `worker_done`，不重試。
 - `worker_done`、heartbeat 等 lifecycle 訊息**不得**發給群組地址（`@all`、`@codex`…）。
 
 #### Liveness、recovery、retry、cleanup
 
-- `worker-list --run <run_id> [--include-remote]` 的 `projection.liveness` 是 agent
-  存活的**判定**；`worker-show` 的 `observation.status` 只是 PTY 存活——live terminal
+- `worker-list --run <run_id> [--include-remote]` 給每個 worker 的 liveness 與 `next`；
+  有 `next` 就照做。`worker-show` 的 `observation.status` 只是 PTY 存活——live terminal
   也可能掛著死掉的 agent（對應本 pack 的「terminal 存在 ≠ worker 健康」）。
   `observation.agentWait` 表示卡在只有人能回答的提示，是**健康**狀態，不是失敗。
-- **只有正向證據才能行動**：`exited` liveness、proven failed/stopped、或已接受的結算。
-  `unverifiable`（`missing_status`、`host_unavailable`…）是**缺席**，**絕不**授權
-  stop / abandon / retry / release。
-- Retry 只針對 proven failed/stopped：
+- **只有正向證據才能行動**。沉默、逾時或 `unverifiable` liveness **絕不**單獨證明
+  worker 已退出，也**絕不**授權自主的 stop / abandon / retry / release。
+- **熔斷只算啟動失敗**：同一條 `--retry-of` 鏈啟動失敗三次，Dispatch 熔斷、Task 失敗；
+  worker 自己回報的 `failed` **不**計入。熔斷後回報並停止自動 retry；**不得**用新 Run
+  或新 Task 繞過、不得重置計數。只有使用者明確要求重試或改派時，才由該 Run 的
+  coordinator `task-update --id <task_id> --status ready --run <run_id>` 重開**同一個**
+  Task（見 installed `references/recovery-and-cleanup.md`）。
+- Retry（proven failed/stopped 的啟動）：
   `worker-start --task <id> --retry-of <dispatch_id> --worktree <明確> --agent <a>`；
-  **placement 不繼承**。同一 Task 連續失敗三次即熔斷，不得用新 Run 繞過。
-- `outcome_unknown`：先 inspect（`worker-list` / `worker-show` / `worker-read --limit`），
-  再**明確**選 `worker-stop` 或 `worker-abandon`。
-- Mutation 回應遺失：先 `request-show --request <id>`——`completed` 讀既有回條不重跑；
-  `pending` 以 `--retry-request <id>` 重放；`absent` 不代表沒發生，先 inspect。
-- 結算後立刻三擇一：同一 agent 立即接下一個 Dispatch（reuse）、`worker-retain`、
-  `worker-release`。`worker-list --run <id> --terminal-state reclaimable` 回傳空之前
-  coordinator 不結束。回條為 `release_pending` / `release_unknown` 時照回條處置，
-  **絕不**以 `terminal close` 代替。`orchestration reset` 是破壞性復原，進行中的
-  協調不得使用。
+  **placement 不繼承**；`--spec` 會建立新 Task，不是 retry。worker 回報 `failed` 時，
+  下一次嘗試依 stage 規則重新路由（`excludeFailedModels`），不是盲目 retry 同一模型。
+- `worker-start` 失敗：**不得**重跑；讀 `failedStage`，載入 installed
+  `references/recovery-and-cleanup.md`。
+- 使用者明確取消：`worker-stop --dispatch <id>`（guarded stop）；只有確認 stopped 才可宣稱
+  已取消；`stop_unknown` 時看 `worker-show` 與回條，回報未解 blocker，不得盲目重複。
+  明確放棄：`worker-abandon`（fence 並結算，不證明 process 已停）。
+- Mutation 回應遺失：以 `--retry-request <id>` 重放同一請求（會回放原結果），或先
+  `request-show --request <id>`——`completed` 讀既有回條不重跑；`absent` 不代表沒發生，先 inspect。
+- **Cleanup**：被接受的 `worker_done` 約 2 分鐘後自動 release worker（`autoReleaseAt`）。
+  coordinator 只需處理**保持開啟**的 worker：新 worktree（`new-child` / `new-top-level`）、
+  `--keep-open`、或使用者保留的。沒人會再用它的 chat 時 `worker-release --dispatch <id>`。
+  同一 agent 要接下一個 Task 時，在 `autoReleaseAt` 前 `worker-start --task <next> --terminal
+  <handle>`。要留給使用者時 `worker-keep-open --dispatch <id>`（舊名 `worker-retain`）。
+  回條為 `release_pending` / `release_unknown` 時照回條處置，**絕不**以 `terminal close`
+  代替。`orchestration reset` 刪除協調狀態，只有使用者放棄該狀態時才可用。
 
 ### Authorized dispatch is mandatory（confirmation-loop 防治）
 
@@ -942,7 +982,7 @@ total runtime != stall duration
 slow != blocked
 ```
 
-任何 wait 的逾時——supervised worker 的 `orchestration check --wait --timeout-ms
+任何 wait 的逾時——無法被 Orca 喚醒時的 fallback `orchestration check --wait --timeout-ms
 900000`，或 custom topology TUI-ready 用的 `terminal wait`——
 **只表示「醒來重新觀察一次狀態」**，是 checkpoint，不表示 worker 的期限。
 把 polling window 當成 task budget 是誤讀，會把正常的長時間工作判成失敗。
@@ -1754,7 +1794,9 @@ orca 1.4.209 已提供單一 terminal 的收尾與 live inventory（先前記為
 `CLOSE` 的實際執行路徑依 terminal 歸屬而定，先完成上述分類與 evidence 擷取：
 
 - **Supervised worker（`WORKER_START`）**：已接受的結算後以
-  `orca orchestration worker-release --dispatch <id>` 收尾（或 reuse / `worker-retain`）。
+  `orca orchestration worker-release --dispatch <id>` 收尾（或 reuse / `worker-keep-open`）。
+  orca 1.4.262 起已接受的 `worker_done` 約 2 分鐘後會自動 release（`autoReleaseAt`），
+  所以只有保持開啟的 worker（新 worktree、`--keep-open`、使用者保留）需要手動 release。
   **不得**以 `terminal close` 代替 release；`release_pending` / `release_unknown` 照回條處置。
 - **Custom dispatched worker 與其他 operator terminal**：
   `orca terminal close --terminal <handle> [--tab]`（custom lane 的 release 不做 process action）。

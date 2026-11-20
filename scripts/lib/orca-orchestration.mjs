@@ -1,9 +1,9 @@
-// Supervised-first Orca orchestration protocol (orca 1.4.209; re-verified 1.4.229, 1.4.243).
+// Supervised-first Orca orchestration protocol (orca 1.4.209; re-verified
+// 1.4.229, 1.4.243; wake-driven coordinator model since 1.4.262).
 //
 // Source precedence for everything in this file, highest first:
-//   1. installed-version guide: `orca skills get orchestration` (compact kernel)
-//      plus the `--reference references/<file>.md` it names at an action gate
-//      (`--full` only when the CLI rejects `--reference`)
+//   1. installed-version guide: `orca skills get orchestration` plus the
+//      `--reference references/<file>.md` it names for a situation
 //   2. local `orca orchestration <verb> --help`
 //   3. https://www.onorca.dev/docs/cli/orchestration
 //   4. this skillpack's cached docs
@@ -140,12 +140,13 @@ const NON_SETTLING = Object.freeze({
 
 /**
  * Maps the skillpack TASK_RESULT (the human-facing report) onto the Orca
- * lifecycle signal. Settling as `failed` ends the Dispatch and counts toward
- * the three-failure circuit breaker, so it is reserved for a dispatch that is
- * terminally unable to complete. A bare `BLOCKED` with no blocker kind is
- * treated as recoverable (escalate, do not settle): wrongly keeping an
- * attempt alive costs one coordinator look, wrongly failing it costs a retry
- * and a circuit-breaker strike.
+ * lifecycle signal. Settling as `failed` ends the Dispatch and fails its Task,
+ * so it is reserved for a dispatch that is terminally unable to complete. (On
+ * orca 1.4.262 a worker's own failed report no longer counts toward the
+ * circuit breaker; only failed starts do.) A bare `BLOCKED` with no blocker
+ * kind is treated as recoverable (escalate, do not settle): wrongly keeping
+ * an attempt alive costs one coordinator look, wrongly failing it costs the
+ * Task and a new routed attempt.
  */
 export function mapTaskResultToOutcome(status, { blocker_kind = null } = {}) {
   const settle = (outcome) => ({ outcome, use: "worker_done", settles: true, blocker_kind: outcome === "failed" ? "TERMINAL_FAIL" : null });
@@ -177,42 +178,60 @@ export function mapTaskResultToOutcome(status, { blocker_kind = null } = {}) {
  * Wait protocol
  * ------------------------------------------------------------------------ */
 
+const WAKE_INSTRUCTION = "start every independent worker, then end your turn; Orca wakes you with each worker_done, escalation or question";
+const CHECK_WAIT_FALLBACK = "orca orchestration check --wait --types \"worker_done,escalation,question\" --timeout-ms 900000 --json";
+
 /**
- * The coordinator's worker-completion waiter is
- *   orca orchestration check --wait --types "worker_done,escalation,question"
- *     --timeout-ms 900000 --json
- * It blocks natively (keepalive on stderr every 15s) and wakes on lifecycle
- * mail. `terminal wait` is only for TUI readiness in low-level topology.
+ * How a coordinator learns that workers finished. Since orca 1.4.262 the
+ * coordinator starts its workers and ENDS ITS TURN; Orca wakes it (a chat
+ * message, or a terminal prompt naming the `check` to run). That is
+ * ORCA_WAKE, the preferred waiter.
+ *
+ * ORCA_CHECK_WAIT (the agent's own blocking `check --wait`, 900000 ms) stays
+ * compliant as a fallback for a host Orca cannot wake. Polling and watch
+ * scripts never are: a script's plain `check` takes the agent's mail, so Orca
+ * has nothing left to wake it with. `terminal wait` is only for TUI readiness
+ * in low-level topology.
  */
-export function classifyCompletionWaiter({ waiter, purpose = "WORKER_COMPLETION" } = {}) {
+export function classifyCompletionWaiter({ waiter, purpose = "WORKER_COMPLETION", wake_available = null } = {}) {
   if (purpose === "TUI_READY") {
     return waiter === "TERMINAL_WAIT"
       ? { compliant: true, reason: "terminal wait --for tui-idle gates prompt injection in low-level topology" }
       : { compliant: false, reason_code: "TUI_READY_NEEDS_TERMINAL_WAIT" };
   }
+  if (waiter === "ORCA_WAKE") {
+    return { compliant: true, preferred: true, reason: WAKE_INSTRUCTION };
+  }
   if (waiter === "ORCA_CHECK_WAIT") {
-    return { compliant: true, reason: "orchestration check --wait is the supervised completion waiter" };
+    return wake_available === true
+      ? { compliant: true, preferred: false, reason: "this host can be woken by Orca: end the turn instead of blocking on check --wait", preferred_waiter: "ORCA_WAKE" }
+      : { compliant: true, preferred: false, reason: "fallback for a host Orca cannot wake; one native blocking wait, never a short window" };
   }
   const reasons = {
     TERMINAL_WAIT: "TERMINAL_WAIT_AS_COMPLETION_WAITER",
     TERMINAL_READ_POLL: "TERMINAL_READ_POLLING",
     SCHEDULE: "SCHEDULE_AS_COMPLETION_WAITER",
+    WATCH_SCRIPT: "WATCH_SCRIPT_AS_COMPLETION_WAITER",
   };
   return {
     compliant: false,
     reason_code: reasons[waiter] ?? "UNKNOWN_COMPLETION_WAITER",
-    required: "orca orchestration check --wait --types \"worker_done,escalation,question\" --timeout-ms 900000 --json",
+    required: WAKE_INSTRUCTION,
+    fallback: CHECK_WAIT_FALLBACK,
   };
 }
 
-const TERMINAL_DECISIONS = ["REUSE", "RETAIN", "RELEASE"];
+const KEPT_OPEN_DECISIONS = ["REUSE", "KEEP_OPEN", "RELEASE"];
 
 /**
- * One consuming check. A Delivery is the whole FIFO batch and replays until
- * acked, so the ack is allowed only after every message was processed and
- * every settled worker terminal has a next owner (reuse / retain / release).
- * A timeout is a checkpoint; three consecutive empty waits switch to
- * enumerating `worker-list --run <id> --include-remote`.
+ * One batch of mail, delivered by an Orca wake or a consuming `check`. Since
+ * orca 1.4.262 a consuming check marks its batch handled, so no `--ack` is
+ * needed; the rule is to handle the whole batch before the next check.
+ * Finished workers are released automatically (autoReleaseAt, about two
+ * minutes after an accepted worker_done); only workers that stay open - a
+ * new worktree, `--keep-open`, or user-kept - need a decision (reuse, keep
+ * open, or release when no one will use the chat). An empty result is a
+ * checkpoint; after three empty fallback waits, enumerate worker-list.
  */
 export function processDelivery({
   timed_out = false,
@@ -225,8 +244,8 @@ export function processDelivery({
   const list = Array.isArray(messages) ? messages.filter(isPlainObject) : [];
   if (timed_out || list.length === 0) {
     return consecutive_empty_waits >= 3
-      ? { action: "ENUMERATE_WORKER_LIST", ack_allowed: false, reason: "three empty waits: enumerate worker-list (every page) and follow projection.attention.requiresAction and projection.nextAction; a none nextAction means keep waiting" }
-      : { action: "CHECKPOINT_CONTINUE_WAITING", ack_allowed: false, reason: "a timeout or empty result is a checkpoint, not a failure" };
+      ? { action: "ENUMERATE_WORKER_LIST", batch_handled: true, reason: "three empty waits: run worker-list --run <id> --include-remote (every page) and follow each row's next; with no next, end the turn and let Orca wake you" }
+      : { action: "CHECKPOINT_END_TURN", batch_handled: true, reason: "a timeout or empty result is a checkpoint, not a failure; end the turn and let Orca wake you" };
   }
 
   const done = new Set(processed);
@@ -241,15 +260,20 @@ export function processDelivery({
     if (v.valid && isNonEmptyString(expected.dispatch_id)) settled.push(v.dispatch_id);
     else rejected.push({ id: m.id, reason_code: v.valid ? "UNEXPECTED_DISPATCH" : v.reason_code });
   }
-  const undecided = settled.filter((d) => !TERMINAL_DECISIONS.includes(terminal_decisions[d]));
+  const keptOpen = new Set(expected_dispatches.filter((d) => d?.kept_open === true).map((d) => d.dispatch_id));
+  const undecided = settled.filter((d) => keptOpen.has(d) && !KEPT_OPEN_DECISIONS.includes(terminal_decisions[d]));
+  const handled = unprocessed.length === 0 && undecided.length === 0;
 
   return {
-    action: unprocessed.length === 0 && undecided.length === 0 ? "ACK" : "PROCESS_REMAINING",
-    ack_allowed: unprocessed.length === 0 && undecided.length === 0,
+    action: handled ? "BATCH_HANDLED" : "PROCESS_REMAINING",
+    batch_handled: handled,
     unprocessed,
-    undecided_terminals: undecided,
+    undecided_kept_open: undecided,
+    auto_released: settled.filter((d) => !keptOpen.has(d)),
     settled_dispatches: settled,
     rejected_completions: rejected,
+    // A consuming check already marked the batch handled (orca 1.4.262).
+    ack_required: false,
     // A valid worker_done already settled the Task and Dispatch.
     task_update_required: false,
   };
@@ -276,9 +300,11 @@ export function classifyOrchestrationMessaging(input = {}) {
       return bad("LOCAL_QUESTION_TUI", { required: "orca orchestration ask --from <handle> --dispatch-capability <cap> --question ..." });
     }
     if (i.action === "ORCA_ASK") {
+      // orca 1.4.262: a worker's ask returns at once; it ends its turn and
+      // Orca wakes it with the answer as mail.
       return isNonEmptyString(i.pending_message_id)
-        ? bad("DUPLICATE_PENDING_QUESTION", { required: `orca orchestration ask ... --resume ${i.pending_message_id}` })
-        : ok();
+        ? bad("DUPLICATE_PENDING_QUESTION", { required: `end the turn and wait for the answer, or ask --resume ${i.pending_message_id}` })
+        : ok({ next: "END_TURN" });
     }
     if (i.action === "ORCA_ASK_RESUME") return ok();
     if (i.action === "SEND" && LIFECYCLE_TYPES.has(i.message_type) && isNonEmptyString(i.to) && i.to.startsWith("@")) {
@@ -291,7 +317,16 @@ export function classifyOrchestrationMessaging(input = {}) {
     if (i.action === "TERMINAL_SEND" && i.tracked_worker === true) {
       return bad("TERMINAL_SEND_TO_TRACKED_WORKER", { required: "orca orchestration send --to dispatch:<dispatch_id> --subject ... --body ..." });
     }
-    if (i.action === "SEND_TO_DISPATCH") return ok();
+    // A finished or closed worker receives send as a follow-up Task
+    // (orca 1.4.262) - except on a paired server, which refuses it.
+    if (i.action === "SEND_TO_DISPATCH") {
+      return i.worker_finished === true && i.paired_server === true
+        ? bad("SEND_TO_FINISHED_REMOTE_WORKER", { required: "worker-start --on <server> for new work there" })
+        : ok();
+    }
+    if (i.action === "WATCH_SCRIPT_CHECK" && i.peek !== true) {
+      return bad("WATCH_SCRIPT_TAKES_MAIL", { required: "a watcher may only check --peek; better, end the turn and let Orca wake you" });
+    }
     if (i.action === "GATE_FOR_WORKER_ASK") return bad("GATE_IS_NOT_AN_ASK_REPLY", { required: "orca orchestration reply --id <message_id>" });
     return ok();
   }
@@ -333,31 +368,61 @@ export function decideWorkerRecovery(input = {}) {
   }
 
   if (i.state === "settled") {
-    return {
-      action: "REUSE_RETAIN_OR_RELEASE",
-      options: ["worker-start --task <next> --terminal <handle>", "worker-retain --dispatch <id>", "worker-release --dispatch <id>"],
-      forbidden: ["terminal_close", "task_update_completed"],
-    };
+    // orca 1.4.262: an accepted worker_done schedules automatic release
+    // (autoReleaseAt, about two minutes later). Only a kept-open worker - a
+    // new worktree, --keep-open, or user-kept - needs a decision.
+    return i.kept_open === true
+      ? {
+          action: "REUSE_KEEP_OPEN_OR_RELEASE",
+          options: ["worker-start --task <next> --terminal <handle>", "(keep it open for the user)", "worker-release --dispatch <id>"],
+          forbidden: ["terminal_close", "task_update_completed"],
+        }
+      : {
+          action: "AUTO_RELEASE",
+          options: ["worker-start --task <next> --terminal <handle> (before autoReleaseAt)", "worker-keep-open --dispatch <id>"],
+          forbidden: ["terminal_close", "task_update_completed"],
+          reason: "finished workers close on their own; nothing to do unless the same agent gets the next Task or the user keeps it",
+        };
+  }
+
+  // An escalation carrying stopReason: the worker stopped without worker_done.
+  if (i.state === "stopped_without_worker_done") {
+    return { action: "STEER_RETRY_OR_REPORT", options: ["send --to dispatch:<id>", "worker-stop then worker-start --task <id> --retry-of <dispatch_id>", "tell the user"] };
+  }
+
+  // A worker's own `worker_done --outcome failed` settles the Task but does not
+  // advance the start circuit breaker (orca 1.4.262). The next attempt goes
+  // back through stage routing (excludeFailedModels), not a blind retry.
+  if (i.state === "failed" && i.failure_kind === "reported") {
+    return { action: "ROUTE_NEXT_ATTEMPT", circuit_breaker_strike: false, reason: "a reported failure is routed again by stage rules; it is not a failed start" };
   }
 
   if (i.state === "failed" || i.state === "stopped") {
-    const failures = typeof i.consecutive_failures === "number" ? i.consecutive_failures : 1;
+    // Only failed starts in one --retry-of chain count toward the breaker.
+    const failures = typeof i.failed_starts === "number" ? i.failed_starts : typeof i.consecutive_failures === "number" ? i.consecutive_failures : 1;
     if (failures >= CIRCUIT_BREAKER_FAILURES) {
-      return { action: "CIRCUIT_BROKEN", reason: "three consecutive failures fail the Task; do not route around it with a new Run" };
+      return { action: "CIRCUIT_BROKEN", reason: "three failed starts in one --retry-of chain fail the Task; report it and stop automatic retries. Reopen the same Task only when the user explicitly asks; never route around it with a new Run or Task" };
     }
     return {
       action: "RETRY_WITH_RETRY_OF",
       placement_inherited: false,
+      circuit_breaker_strike: true,
       command: "worker-start --task <task_id> --retry-of <dispatch_id> --worktree <explicit> --agent <agent> --json",
     };
+  }
+
+  if (i.user_cancelled === true) {
+    return { action: "GUARDED_WORKER_STOP", command: "worker-stop --dispatch <dispatch_id>", reason: "claim cancellation only on a confirmed stopped result; on stop_unknown inspect worker-show and report" };
   }
 
   if (i.state === "outcome_unknown") {
     return { action: "INSPECT_THEN_EXPLICIT_STOP_OR_ABANDON", inspect: ["worker-list --run <id> --include-remote", "worker-show --dispatch <id>", "worker-read --dispatch <id> --limit 50"] };
   }
 
-  if (i.liveness === "exited") {
-    return { action: "FOLLOW_NEXT_ACTION", next_action: Array.isArray(i.next_action) ? i.next_action : null };
+  // `exited` or `lost`: the worker is gone. Follow worker-list's next, else
+  // retry it or tell the user.
+  if (i.liveness === "exited" || i.liveness === "lost") {
+    return { action: "FOLLOW_NEXT_ACTION", next_action: Array.isArray(i.next_action) ? i.next_action : null, otherwise: "retry with --retry-of or tell the user" };
   }
 
   if (i.liveness === "live" && isPlainObject(i.agent_wait)) {
