@@ -311,6 +311,69 @@ conclusion: >-
   與 references/OFFICIAL_COMMANDS.md 的對應更新（皆為本次一併記錄）。
 ```
 
+## 2026-11-20：registry 0.12 benchmark 重新評估
+
+### E10 — Artificial Analysis Intelligence Index（2026-11-20）
+
+```yaml
+id: E10
+source_url: https://artificialanalysis.ai/leaderboards/models
+accessed_at: "2026-11-20"
+scope: composite_intelligence_index
+observed: # index (effort), cost to run the index in USD
+  claude-fable-5.2: { max: 65, cost: 26.54 }   # excluded_models (usage credits)
+  gpt-6.2-astra: { max: 62, xhigh: 62, cost: 4.00 }
+  gemini-4-neon: { xhigh: 61, cost: 6.44 }
+  gemini-4-carbon: { high: 60, cost: 7.76 }    # not in the agy catalog
+  claude-opus-5.5: { max: 59, cost: 10.04 }
+  gpt-6.2-sol: { max: 57, cost: 1.01 }
+  claude-sonnet-5.5: { max: 55, cost: 10.02 }
+  gemini-4-hydrogen: { xhigh: 54, cost: 3.16 }
+  gpt-6.1-terra: { max: 51, cost: 0.96 }
+  gemini-4-argon: { high: 50, cost: 4.97 }
+  claude-haiku-5.5: { max: 36, cost: 0.41 }
+  gpt-6-luna: { max: 28, cost: 0.15 }
+  not_listed: [gpt-6.1-sol, gemini-3.8-flash]
+secondary: >-
+  AA coding-agent index (Codex harness, max): gpt-6.2-sol 3 points below
+  gpt-6.1-sol; gpt-6.2-astra flat vs gpt-6-astra (launch coverage
+  2026-11-17). Earlier AA coding-agent index (2026-10-30 note): 6.1 Sol 54,
+  6.1 Terra 48, Luna 31.
+methodology_limitation: >-
+  Bare-model composite at the vendor's top effort; we dispatch lower efforts
+  (Luna max, Sol low/medium, Hydrogen low/high, Neon medium) through CLI
+  harnesses under subscription quota, not per-token API billing. Third-party
+  aggregators disagreed on the leader and on index versions.
+confidence: low
+evidence_status: provisional
+expires_at: "2027-02-20"
+```
+
+### E11 — Terminal-Bench 4.1（Snorkel leaderboard）與 vendor 發表
+
+```yaml
+id: E11
+source_url: https://snorkel.ai/leaderboard/terminal-bench/
+accessed_at: "2026-11-20"
+scope: agentic_terminal_tasks_in_a_named_harness
+observed: # as relayed by search results, not fetched row by row
+  claude-code_opus-5.5_max: 65.8
+  claude-code_fable-5.2: 65.8
+  antigravity_gemini-4-carbon_high: 64.5
+  codex_gpt-6.1-sol_max: 60.9
+  gemini-4-hydrogen: 56.4
+other_reported:
+  - "Terminal-Bench 4.0: Sonnet 5.5 61.8; Haiku 5.5 33 vs Gemini 3.8 Flash 20 (AA)"
+  - "Gemini 4 Neon (Google, 2026-11-18): $3/$15 per 1M; 'Opus 5.5-level coding' (VentureBeat)"
+  - "GPT-6.2 Astra/Sol (OpenAI, 2026-11-17): Astra $8/$40, Sol $2/$10 unchanged; OpenAI disclosed both are more likely to omit blockers in two alignment tests; negative power-user reception (VentureBeat)"
+methodology_limitation: >-
+  Harness + model at max effort; secondary sources disagreed on versions
+  (4.0 vs 4.1) and on some entries. No Neon or GPT-6.2 row confirmed.
+confidence: low
+evidence_status: provisional
+expires_at: "2027-02-20"
+```
+
 ## 2026-10-12：registry 0.9 以 GPT-6.1 Sol 取代 GPT-6 Sol
 
 - `codex / gpt-6-sol` → `gpt-6.1-sol`（四個位置，stage / tier / reasoning 不變，`model_family` 仍為 `gpt-6`）。

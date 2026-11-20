@@ -695,11 +695,28 @@ export function validateRegistry(registry) {
         const adapter = Object.values(registry.runtime_adapters).find((a) => a?.registry_provider === candidate.provider);
         const pools = isPlainObject(adapter?.model_resource_pools) ? adapter.model_resource_pools : null;
         if (pools === null || !isNonEmptyString(candidate.model)) return;
-        const pool = pools[candidate.model] ?? pools[candidate.model.replace(/-(low|medium|high)$/, "")];
+        const pool = pools[candidate.model] ?? pools[candidate.model.replace(/-(low|medium|high|xhigh)$/, "")];
         if (isNonEmptyString(pool) && candidate.resource_state_key !== pool) {
           findings.push(
             `capability_slots.${slotName}.candidates[${index}].resource_state_key: ${candidate.model} has its own pool ${pool}, not ${candidate.resource_state_key}`,
           );
+        }
+      });
+    }
+  }
+
+  // A model the registry excludes from dispatch (excluded_models) must not be
+  // any slot's candidate.
+  if (isPlainObject(registry.runtime_adapters)) {
+    for (const [slotName, slot] of Object.entries(slots)) {
+      (Array.isArray(slot?.candidates) ? slot.candidates : []).forEach((candidate, index) => {
+        if (!isPlainObject(candidate) || !isNonEmptyString(candidate.model)) return;
+        const adapter = Object.values(registry.runtime_adapters).find((a) => a?.registry_provider === candidate.provider);
+        const excluded = isPlainObject(adapter?.excluded_models) ? adapter.excluded_models : null;
+        if (excluded === null) return;
+        const key = candidate.model.replace(/-(low|medium|high|xhigh)$/, "");
+        if (excluded[candidate.model] !== undefined || excluded[key] !== undefined) {
+          findings.push(`capability_slots.${slotName}.candidates[${index}].model: ${candidate.model} is in excluded_models and must never be dispatched`);
         }
       });
     }

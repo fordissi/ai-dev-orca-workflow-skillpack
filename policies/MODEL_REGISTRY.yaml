@@ -56,6 +56,46 @@
 # model changes. Only this file changes when mapping changes.
 #
 # --------------------------------------------------------------------------
+# 0.12 (2026-11-20) BENCHMARK RE-EVALUATION
+#
+# Human decision (operator, 2026-11-20), following the comparison-site review
+# in policies/registry-decisions/2026-11-20-benchmark-reevaluation.md (evidence
+# E8/E9 in references/MODEL_EVIDENCE.md; informational, not reproduced):
+# - STRONG_IMPLEMENTER drops gpt-6-luna (max) as its head. Luna is the
+#   weakest model in the registry (AA Intelligence Index 28, below Haiku 5.5
+#   at 36); Stage 2 now starts at gpt-6.1-sol low. Luna stays in every
+#   Stage 1 slot.
+# - AUTO_GEMINI high in STRONG_IMPLEMENTER / DEEP_REASONER is now a real
+#   Stage 2 peer, no longer only an emergency candidate: Gemini 4 Hydrogen
+#   scores 54 (Sonnet 5.5: 55). Order unchanged.
+# - gemini-4-argon is DISABLED (enabled: false; entry, pool and adapter kept
+#   so it can be re-enabled). At 50 it is below every Stage 2 peer and far
+#   below the Stage 3 flagships it sits with.
+# - Not adopted, re-checked: gpt-6.2-sol (coding-agent index 3 below
+#   gpt-6.1-sol at the same price), gpt-6.1-terra (index 51 vs Sol 57 at
+#   about the same cost per task), gpt-6.2-astra (index 62, the highest model
+#   we could route, but a poor launch reception and an OpenAI-disclosed habit
+#   of omitting blockers; watch, needs a live probe first).
+#
+# 0.11 (2026-11-19) GEMINI 4 HYDROGEN BEHIND AUTO_GEMINI; GEMINI 4 NEON IN STAGE 3
+#
+# Human decision (operator, 2026-11-19), following the evaluation in
+# policies/registry-decisions/2026-11-19-gemini-4-hydrogen-neon.md:
+# - AUTO_GEMINI now resolves to Gemini 4 Hydrogen (the Gemini 3.8 Flash
+#   successor) via runtime_adapters.antigravity.auto_gemini_models; Gemini
+#   Flash ids remain the fallback. Every AUTO_GEMINI candidate keeps its
+#   slot, stage and reasoning. Same pool (antigravity.gemini).
+# - Gemini 4 Neon joins ESCALATION_MODEL as the THIRD candidate at medium;
+#   Argon moves to fourth. Neon shares the Gemini pool (agy /usage group
+#   "Gemini Models"); Argon keeps its own weekly-only pool, so it is the
+#   Stage 3 fallback when the shared Gemini pool is short.
+# - Antigravity efforts gain xhigh (Neon and Hydrogen list low..xhigh).
+# - New excluded_models: never dispatched. Antigravity's Orchestrator
+#   models delegate outside Orca supervision (like Codex `ultra`); Claude
+#   `fable` (Fable 5.2) is billed to usage credits, not the subscription.
+# - Not adopted (no registry entry): gpt-6.2-sol (held: coding-agent index
+#   below gpt-6.1-sol), gpt-6.2-astra (cost).
+#
 # 0.10 (2026-10-19) GEMINI 4 ARGON AS A THIRD STAGE 3 FLAGSHIP
 #
 # Human decision: add `antigravity / gemini-4-argon` to ESCALATION_MODEL as
@@ -124,8 +164,8 @@
 # (policies/registry-decisions/2026-09-02-rebalance-implementer-tiers.md).
 # --------------------------------------------------------------------------
 
-version: "0.10"
-verified_at: "2026-10-19"
+version: "0.12"
+verified_at: "2026-11-20"
 
 capability_tier_order: [CHEAP, DEFAULT, STRONG, DEEP]
 
@@ -168,7 +208,11 @@ resolvers:
     verified_at: "2026-09-03"
     note: >-
       AUTO_GEMINI is a placeholder. Resolve it against the live model list
-      before dispatch. Do not hard-code a display name observed on one host.
+      before dispatch. Since registry 0.11 (2026-11-19) the ids in
+      runtime_adapters.antigravity.auto_gemini_models (gemini-4-hydrogen,
+      the Gemini 3.8 Flash successor) win over `gemini-<n>-flash` ids, which
+      stay the fallback. Neon, Argon and the Orchestrator models are never
+      AUTO_GEMINI. Do not hard-code a display name observed on one host.
       Verified 2026-09-02: the command returns a live list that also contains
       NON-Gemini families, so provider does not imply model_family. A
       resolution outside the candidate's declared model_family is
@@ -254,6 +298,9 @@ runtime_adapters:
     # gpt-6.1-sol (registry 0.9) was live-probed 2026-10-12 via `codex exec -m`
     # at low and medium (codex-cli 0.162.1); not yet re-probed through
     # worker-start.
+    # 2026-11-19 (codex-cli 0.169.0): the cache adds gpt-6.2-sol and
+    # gpt-6.2-astra. Neither is adopted (0.11; re-checked 0.12, see
+    # registry-decisions/2026-11-20-benchmark-reevaluation.md).
     orca_worker_start:
       agent: codex
       launch_model_selection: supported
@@ -268,6 +315,12 @@ runtime_adapters:
     catalog_resolver: claude_models
     efforts: [low, medium, high, xhigh, max]
     resource_pools: { claude: claude }
+    # Never dispatched, even though the CLI knows the alias. Live probe
+    # 2026-11-19 (Claude Code 2.1.327): `--model fable` (Fable 5.2) answered
+    # "You're out of usage credits" - it is billed to usage credits, not the
+    # subscription that covers sonnet/opus/haiku.
+    excluded_models:
+      fable: "Fable 5.2 is billed to usage credits on this account, not the subscription"
     # NOT live-probed. launch_model_selection comes from local
     # `worker-start --help` ("--model supports Claude, Codex, and Cursor");
     # effective_identity_reported comes from the version-matched guide's
@@ -288,11 +341,11 @@ runtime_adapters:
     # variants (gemini-3.8-flash-high), otherwise the `--effort` session flag.
     model_resolution: live_catalog
     catalog_resolver: antigravity_models
-    efforts: [low, medium, high]
-    # Catalog entries WITHOUT effort variants (claude-sonnet-4-6,
-    # claude-opus-4-6-thinking): effort is fixed by the runtime and `--effort`
-    # must NOT be passed. Candidates on these models use reasoning
-    # provider_default.
+    efforts: [low, medium, high, xhigh]
+    # A catalog entry WITHOUT effort variants would have its effort fixed by
+    # the runtime, and `--effort` must NOT be passed. No live entry has this
+    # shape since 2026-10-12 (agy's Claude ids are suffixed now); the rule is
+    # kept for any future single-id entry.
     unsuffixed_model_effort: none
     resource_pools: { gemini: antigravity.gemini, claude: antigravity.non_gemini, gpt-oss: antigravity.non_gemini }
     # Per-model pool overrides, keyed by the catalog base id (the id without
@@ -300,6 +353,15 @@ runtime_adapters:
     # Gemini 4 Argon has its own weekly-only bucket on AI Pro (`agy /usage`
     # group "Gemini 4 Argon", bucket gemini-argon-wtu-weekly, 2026-10-19).
     model_resource_pools: { gemini-4-argon: antigravity.argon }
+    # AUTO_GEMINI preference, in order, by catalog base id. These win over
+    # `gemini-<n>-flash` ids, which stay the fallback.
+    auto_gemini_models: [gemini-4-hydrogen]
+    # Never dispatched. The Orchestrator models run their own multi-agent
+    # delegation inside Antigravity, outside Orca supervision (the same
+    # reason Codex `ultra` is never dispatched).
+    excluded_models:
+      gemini-pro-orchestrator-neon: "Antigravity Orchestrator delegates outside Orca supervision"
+      gemini-pro-orchestrator-g1-pro: "Antigravity Orchestrator delegates outside Orca supervision"
     # Orca supervised-worker support (orca 1.4.229, live-probed 2026-10-19):
     # `worker-start --agent antigravity --model gemini-3.8-flash-low` returned
     # launch.requested == launch.effective == {antigravity,
@@ -329,6 +391,15 @@ runtime_adapters:
       no `--effort` -> SUCCESS. VERIFIED for claude-sonnet-4-6 only;
       claude-opus-4-6-thinking has the same catalog shape but was not probed.
       A launch probe must read the JSON `status`, not the exit code.
+      2026-11-19 `agy models` (agy 1.5.11): Gemini 4 Neon and Gemini 4
+      Hydrogen (low|medium|high|xhigh ids), Gemini 4 Argon (low|medium|high),
+      Orchestrator (Neon) `gemini-pro-orchestrator-neon`, Orchestrator (Argon)
+      `gemini-pro-orchestrator-g1-pro`, Gemini 3.8 Flash, Claude Opus/Sonnet
+      5.5 (suffixed), GPT-OSS 120B. The Claude 4.6 single ids above are gone
+      (history only). `agy -p` probes with gemini-4-hydrogen-low and
+      gemini-4-neon-low both answered and self-reported the right model.
+      `agy /usage`: Neon, Hydrogen and Orchestrator (Neon) are in the
+      "Gemini Models" group with Flash; Argon keeps its own bucket.
 
 # No verified direct Gemini CLI adapter exists on this host. `provider: gemini`
 # must not be dispatched; Gemini routes through the antigravity runtime.
@@ -487,28 +558,10 @@ capability_slots:
     minimum_tier: STRONG
     max_repair_attempts: 2
     candidates:
-      # STAGE 2 advanced. Luna max is the head (human decision 2026-10-03:
-      # Luna is strong and cheap, so Stage 2 implementation goes to it first).
-      # A Stage 1 failure by Luna does NOT re-route here to Luna: the failed
-      # model is excluded (excludeFailedModels, MODEL_ROUTING_POLICY.md).
-      # Sol (at Stage 2 / low, replacing Terra) and Sonnet 5.5 are peers; the resource overlay
-      # chooses between them by long-horizon quota health. Gemini high is the
-      # quota-pressure relief candidate. All three are user-enabled.
-      - provider: codex
-        resource_state_key: codex
-        model: gpt-6-luna
-        model_family: gpt-6
-        reasoning: max
-        capability_tier: STRONG
-        stage: STAGE_2_ADVANCED
-        enabled: true
-        status: stable
-        evidence_status: provisional
-        evidence_scope: structural_implementation
-        confidence: medium
-        source: "human decision 2026-10-03: Luna max as Stage 2 implementation head; live launch probe codex-cli 0.156.1"
-        verified_at: "2026-10-03"
-        expires_at: "2027-01-01"
+      # STAGE 2 advanced. Sol (at Stage 2 / low) is the head; Sonnet 5.5 and
+      # Gemini (AUTO_GEMINI -> Gemini 4 Hydrogen, high) are peers; the
+      # resource overlay chooses by long-horizon quota health. 0.12 removed
+      # gpt-6-luna (max) as head: Luna is a Stage 1 model (AA index 28).
       - provider: codex
         resource_state_key: codex
         model: gpt-6.1-sol
@@ -562,6 +615,7 @@ capability_slots:
     max_repair_attempts: 2
     candidates:
       # STAGE 2 advanced reasoning: architecture reasoning, contract ambiguity,
+      # (0.12: Gemini high is a real peer, not only quota-pressure relief.)
       # security/RLS semantics, hard debugging, high-semantic-coupling review.
       # Deliberately Stage 2, not Stage 3. The irreversible-and-ambiguous
       # subset routes to ESCALATION_MODEL via the slot decision table.
@@ -820,10 +874,13 @@ capability_slots:
       # is a tie-break AFTER eligibility/disjointness/resource. Both default to
       # `medium`; neither is ever defaulted to max. A Stage 3 selection MUST
       # record a flagship admission reason (see MODEL_ROUTING_POLICY.md).
-      # Gemini 4 Argon (0.10) is the third peer, after Sol and Opus: the only
-      # flagship outside Codex and Claude, so it is the natural third opinion
-      # when qualified Codex and Claude reviewers disagree. Its pool is
-      # `antigravity.argon` (weekly-only, separate from Gemini Flash).
+      # Gemini 4 Neon (0.11) is the third peer, after Sol and Opus: the
+      # natural third opinion outside Codex and Claude when qualified Codex
+      # and Claude reviewers disagree. It shares `antigravity.gemini` with
+      # AUTO_GEMINI, so heavy Neon use drains Stage 1 Gemini quota.
+      # Gemini 4 Argon (0.10) is DISABLED since 0.12: AA index 50, below
+      # the Stage 2 peers. The entry and its own weekly-only
+      # `antigravity.argon` pool mapping stay so it can be re-enabled.
       - provider: codex
         resource_state_key: codex
         model: gpt-6.1-sol
@@ -855,13 +912,28 @@ capability_slots:
         verified_at: "2026-09-02"
         expires_at: "2026-12-01"
       - provider: antigravity
+        resource_state_key: antigravity.gemini
+        model: gemini-4-neon
+        model_family: gemini
+        reasoning: medium
+        capability_tier: DEEP
+        stage: STAGE_3_FLAGSHIP
+        enabled: true
+        status: experimental
+        evidence_status: provisional
+        evidence_scope: escalation_reasoning
+        confidence: low
+        source: "human decision 2026-11-19: third Stage 3 flagship, ahead of Argon; live agy catalog lists gemini-4-neon-{low,medium,high,xhigh}; agy -p probe 2026-11-19 (gemini-4-neon-low) self-reported Gemini 4 Neon; vendor/third-party benchmarks only (not reproduced); shares the Gemini Models quota group"
+        verified_at: "2026-11-19"
+        expires_at: "2027-02-19"
+      - provider: antigravity
         resource_state_key: antigravity.argon
         model: gemini-4-argon
         model_family: gemini
         reasoning: medium
         capability_tier: DEEP
         stage: STAGE_3_FLAGSHIP
-        enabled: true
+        enabled: false  # 0.12 human decision 2026-11-20: below Stage 2 peers on AA index (50)
         status: experimental
         evidence_status: provisional
         evidence_scope: escalation_reasoning

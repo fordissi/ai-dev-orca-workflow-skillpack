@@ -96,8 +96,8 @@ export function resolveCliModelArgument(registry, provider, model) {
  * ------------------------------------------------------------------------ */
 
 export const RUNTIME_ADAPTERS = ["codex_cli", "claude_cli", "antigravity"];
-const EFFORT_SUFFIX = /^(.*)-(low|medium|high)$/;
-const DISPLAY_EFFORT = /^(.*?)\s*\((low|medium|high)\)$/i;
+const EFFORT_SUFFIX = /^(.*)-(low|medium|high|xhigh)$/;
+const DISPLAY_EFFORT = /^(.*?)\s*\((low|medium|high|xhigh)\)$/i;
 
 /** Provider family from a model_family value or a concrete model id. */
 export function providerFamilyOf(value) {
@@ -155,14 +155,15 @@ export function parseAntigravityModels(output) {
 /**
  * Resolves an Antigravity model against the live catalog. `model` may be an
  * exact id, an exact display name, a display name without the effort suffix
- * ("Gemini 3.8 Flash"), or AUTO_GEMINI (newest Gemini Flash generation for the
- * requested effort; the catalog lists newest first).
+ * ("Gemini 3.8 Flash"), or AUTO_GEMINI: the first `autoGeminiModels` base id
+ * (registry `auto_gemini_models`, in order) listing the requested effort, else
+ * the newest Gemini Flash generation for it (the catalog lists newest first).
  *
  * `unsuffixedEffort` is the registry's `unsuffixed_model_effort` for entries
  * without effort variants: "none" (agy rejects `--effort` for the model - live
  * probe 2026-09-18, agy 1.2.6, claude-sonnet-4-6) or "session_flag".
  */
-export function resolveAntigravityModel(catalogInput, { model, effort, efforts = ["low", "medium", "high"], unsuffixedEffort = "none" } = {}) {
+export function resolveAntigravityModel(catalogInput, { model, effort, efforts = ["low", "medium", "high"], unsuffixedEffort = "none", autoGeminiModels = [] } = {}) {
   const catalog = parseAntigravityModels(catalogInput);
   const unknown = (why) => ({ status: "MODEL_UNKNOWN", cli_model: null, why });
   if (!isNonEmptyString(model)) return unknown("no model value");
@@ -174,10 +175,12 @@ export function resolveAntigravityModel(catalogInput, { model, effort, efforts =
   let group;
   if (model === "AUTO_GEMINI") {
     if (noEffort) return { status: "EFFORT_UNSUPPORTED", cli_model: null, supported_efforts: efforts, why: "AUTO_GEMINI needs an explicit effort" };
-    group = catalog.filter((e) => /^gemini-[\d.]+-flash$/.test(e.base_id));
+    const preferred = autoGeminiModels.flatMap((id) => catalog.filter((e) => e.base_id === id));
+    const flash = catalog.filter((e) => /^gemini-[\d.]+-flash$/.test(e.base_id));
+    group = [...preferred, ...flash];
     const pick = group.find((e) => e.effort === effort);
     if (pick !== undefined) return resolvedAgy(pick, effort, "ID_SUFFIX", efforts);
-    return group.length === 0 ? unknown("no Gemini Flash entry in the live catalog") : effortUnsupported(group, effort);
+    return group.length === 0 ? unknown("no Gemini Flash-tier entry in the live catalog") : effortUnsupported(group, effort);
   }
 
   const key = model.toLowerCase();
@@ -236,6 +239,17 @@ function launchArgs(adapterName, cliModel, effort) {
 }
 
 /**
+ * A model the registry excludes from dispatch (runtime_adapters.<x>.excluded_models),
+ * keyed by alias or catalog base id. Returns the recorded reason, or null.
+ */
+export function excludedModelReason(adapter, model) {
+  const table = isPlainObject(adapter?.excluded_models) ? adapter.excluded_models : null;
+  if (table === null || !isNonEmptyString(model)) return null;
+  const reason = table[model] ?? table[model.replace(EFFORT_SUFFIX, "$1")];
+  return reason === undefined ? null : String(reason);
+}
+
+/**
  * A per-model quota pool override (runtime_adapters.<x>.model_resource_pools),
  * keyed by the catalog base id without its effort suffix. A model with its own
  * provider bucket (Gemini 4 Argon) must not be charged to its family's pool.
@@ -243,7 +257,7 @@ function launchArgs(adapterName, cliModel, effort) {
 function modelResourcePool(adapter, cliModel) {
   const pools = isPlainObject(adapter?.model_resource_pools) ? adapter.model_resource_pools : null;
   if (pools === null || !isNonEmptyString(cliModel)) return null;
-  const base = cliModel.replace(/-(low|medium|high)$/, "");
+  const base = cliModel.replace(EFFORT_SUFFIX, "$1");
   return pools[cliModel] ?? pools[base] ?? null;
 }
 
@@ -270,6 +284,8 @@ export function resolveDispatchTarget({ registry, runtime_adapter = null, provid
   const { name, adapter } = found;
   const efforts = Array.isArray(adapter.efforts) ? adapter.efforts : null;
   const base = { runtime_adapter: name, registry_provider: adapter.registry_provider, model, effort };
+  const excluded = excludedModelReason(adapter, model);
+  if (excluded !== null) return { ...base, status: "MODEL_UNAVAILABLE", why: `${name}/${model} is excluded: ${excluded}` };
 
   let resolved;
   if (adapter.model_resolution === "live_catalog") {
@@ -281,6 +297,7 @@ export function resolveDispatchTarget({ registry, runtime_adapter = null, provid
       effort,
       efforts: efforts ?? undefined,
       unsuffixedEffort: adapter.unsuffixed_model_effort ?? "none",
+      autoGeminiModels: Array.isArray(adapter.auto_gemini_models) ? adapter.auto_gemini_models : [],
     });
   } else {
     const cli = resolveCliModelArgument(registry, adapter.registry_provider, model);
@@ -291,6 +308,8 @@ export function resolveDispatchTarget({ registry, runtime_adapter = null, provid
     resolved = { status: "RESOLVED", cli_model: cli.cli_model, provider_family: providerFamilyOf(adapter.registry_provider === "claude" ? "claude" : model), effort_mode: "FLAG", source: cli.source };
   }
   if (resolved.status !== "RESOLVED") return { ...base, ...resolved };
+  const excludedCli = excludedModelReason(adapter, resolved.cli_model);
+  if (excludedCli !== null) return { ...base, status: "MODEL_UNAVAILABLE", why: `${name}/${resolved.cli_model} is excluded: ${excludedCli}` };
 
   const family = resolved.provider_family;
   if (isNonEmptyString(provider_family) && family !== provider_family) {

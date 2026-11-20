@@ -365,6 +365,9 @@ Dispatch target 是 **`runtime_adapter + provider_family + exact_model + effort`
   有自己 bucket 的單一 model 以 registry 的 `model_resource_pools` 覆寫 family pool：
   Gemini 4 Argon ⇒ `antigravity.argon`（AI Pro 上只有 weekly、沒有 5 小時窗口，
   用完要等到 weekly reset）。Flash pool 為 RED 不代表 Argon 不可用，反之亦然。
+  Gemini 4 Neon 與 Gemini 4 Hydrogen（`AUTO_GEMINI`）**沒有**自己的 bucket，都在
+  `antigravity.gemini`（`agy /usage` 的 "Gemini Models" group，2026-11-19）。0.12 起 Argon
+  停用，Gemini pool 為 RED 時 Stage 3 不再由 Argon 接手（Sol / Opus 仍可用）。
 - Reviewer disjointness 仍比對 `provider` **與** `model_family`：經 Antigravity 的
   Claude 候選必須宣告 `claude-*` family，才不會與 `claude_cli` 的 implementer 混過。
 

@@ -222,7 +222,7 @@ Legacy 只寫 `minimum_tier` 的 contract 依下表 deterministic 對應，**不
 
 `risk` 單獨不足以進 Stage 2。
 
-**因 Stage 1 失敗而進 Stage 2 時，不得再選剛失敗的同一個 exact model。** Luna（`max`）同時是 Stage 1 主力與 `STRONG_IMPLEMENTER` 的第一順位；若 Stage 2 admission 的理由是 Luna 的 Stage 1 attempt 失敗，dispatch 必須把 `codex/gpt-6-luna` 放進 `excludeFailedModels`，改由 slot 內下一個 eligible candidate 接手。排除的只是那個 exact model，provider 與 model family 仍 eligible；其他 advanced signal（例如 `complexity == high`）直接進 Stage 2 時，Luna 照常是第一順位。
+**因 Stage 1 失敗而進 Stage 2 時，不得再選剛失敗的同一個 exact model。** 若某個 model 同時出現在 Stage 1 與 Stage 2 slot（例如 `AUTO_GEMINI`），而 Stage 2 admission 的理由是它的 Stage 1 attempt 失敗，dispatch 必須把該 exact model 放進 `excludeFailedModels`，改由 slot 內下一個 eligible candidate 接手。排除的只是那個 exact model，provider 與 model family 仍 eligible。（0.12 起 Luna 不在 Stage 2；`STRONG_IMPLEMENTER` 第一順位是 Sol low。）
 
 ### Stage 3 admission
 
@@ -293,12 +293,13 @@ regression/test execution、domain reasoning 等 worker-shaped 訊號對應到�
 
 | 模型家族語意 | 偏好於 |
 |---|---|
-| Luna | Router、routine implementation、bounded repair、一般 repo 工作、tests/docs、disjoint 時的 ordinary review；0.7 起也是 Stage 2 advanced implementation 的第一順位（便宜，一律 `max`） |
-| Gemini Flash | quota relief、long-context discovery、broad repo inspection、regression hunting、qualified 時的 independent review、Stage 1 low-effort 替代、Stage 2 high-effort 的緊急替代（Codex/Claude budget 吃緊時） |
+| Luna | Router、routine implementation、bounded repair、一般 repo 工作、tests/docs、disjoint 時的 ordinary review；一律 `max`。0.12 起只在 Stage 1（AA 指數 28，registry 內最弱），不再是 Stage 2 第一順位 |
+| Gemini Flash（`AUTO_GEMINI`；0.11 起解析到 Gemini 4 Hydrogen，3.8 Flash 為 fallback） | quota relief、long-context discovery、broad repo inspection、regression hunting、qualified 時的 independent review、Stage 1 low-effort 替代、Stage 2 high-effort 的正式 peer（0.12 起；Hydrogen 指數 54，接近 Sonnet 5.5 的 55） |
 | Haiku 5.5 | 0.8 起：Stage 1 的 quota relief，排在 Gemini 之後（`medium`）。適合範圍明確的雜事、摘要／分類、regression hunting、讀長資料（每次輸入 <100k）、Codex 或 Gemini 實作時的 disjoint Stage 1 review；一般實作只當最後備援。不擔任 Router，也不進 Stage 2/3。與 Sonnet / Opus 共用 `claude` pool |
 | Sonnet 5.5 | architecture、contracts、security reasoning、difficult independent review、semantic ambiguity |
 | Sol（0.9 起為 GPT-6.1 Sol） | Stage 2（low）：advanced implementation、difficult code reasoning、跨模組技術工作、difficult structured review（0.7 起接手原 Terra 的工作）；Stage 3（flagship）：極重 terminal 的實作、長多步 agentic execution、difficult structural repair、flagship-level execution |
-| Gemini 4 Argon | Stage 3 第三位 flagship（排在 Sol、Opus 之後）：Codex 與 Claude reviewer 意見相左時的第三方獨立意見、需要非 Codex / 非 Claude 的 flagship 判斷。額度是獨立的 weekly-only pool，大小未公開，**不得**放進常用 slot |
+| Gemini 4 Neon | 0.11 起 Stage 3 第三位 flagship（排在 Sol、Opus 之後，`medium`）：Codex 與 Claude reviewer 意見相左時的第三方獨立意見、需要非 Codex / 非 Claude 的 flagship 判斷。與 `AUTO_GEMINI` **共用** `antigravity.gemini` pool，大量使用會吃掉 Stage 1 的 Gemini 額度，**不得**放進常用 slot |
+| Gemini 4 Argon | 0.12 起 **停用**（`enabled: false`）：Artificial Analysis 指數 50，低於 Stage 2 的 Sonnet / Hydrogen。entry 與獨立 weekly-only pool 對應保留，可由 human 重新啟用 |
 | Opus 5.5 | novel reasoning、architecture disputes、deep design review、difficult semantic/security adjudication、flagship-level review/reasoning |
 
 **不得**把 Gemini Flash 當成自動具備 flagship 能力。**不得**因為 implementer 是 Claude 就自動把 reviewer 升成 Stage 3 flagship（Sol medium / Opus）；Sol 在 Stage 2 以 `low` 擔任 reviewer 仍須 Stage 2 admission signal。若唯一剩下的 disjoint stable candidate 相對 task 需求過強，優先設法讓另一個合適的 provider/model 具備資格，而不是預設用 flagship。

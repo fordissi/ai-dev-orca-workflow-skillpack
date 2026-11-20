@@ -112,7 +112,9 @@ orca terminal close  --terminal <handle> --tab --json                 # release 
 - **Quota fields observed:** two independently-limited pools, each with a
   weekly (BUDGET) and a 5-hour (BURST) limit shown as a *remaining*
   percentage. Pool → `resource_state_key`:
-  - `GEMINI MODELS` (Gemini Flash, Gemini Pro) → `antigravity.gemini`
+  - `GEMINI MODELS` (Gemini Flash, Gemini Pro; on 2026-11-19 agy 1.5.11
+    lists Gemini 4 Neon, Gemini 4 Hydrogen, Orchestrator (Neon) and Gemini
+    3.8 Flash) → `antigravity.gemini`
   - `CLAUDE AND GPT MODELS` (Claude Opus, Claude Sonnet, GPT-OSS) →
     `antigravity.non_gemini`
   - `Gemini 4 Argon` (added 2026-10-19) → `antigravity.argon`. On Google AI Pro

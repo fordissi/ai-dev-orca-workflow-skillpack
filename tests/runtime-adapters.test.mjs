@@ -89,6 +89,53 @@ test("an Argon candidate declared on the Gemini Flash pool is a registry finding
   assert.ok(validateRegistry(bad).some((f) => f.includes("gemini-4-argon has its own pool antigravity.argon")));
 });
 
+// Verbatim `agy models` output captured 2026-11-19 (agy 1.5.11).
+const AGY_2026_11_19 = await readFile("tests/fixtures/agy-models-2026-11-19.txt", "utf8");
+
+test("AUTO_GEMINI resolves to Gemini 4 Hydrogen ahead of Flash, on the Gemini pool", () => {
+  for (const effort of ["low", "high", "xhigh"]) {
+    const t = resolveDispatchTarget({ registry, provider: "antigravity", provider_family: "gemini", model: "AUTO_GEMINI", effort, live_catalog: AGY_2026_11_19 });
+    assert.equal(t.status, "RESOLVED");
+    assert.equal(t.cli_model, `gemini-4-hydrogen-${effort}`);
+    assert.equal(t.resource_state_key, "antigravity.gemini");
+  }
+});
+
+test("AUTO_GEMINI falls back to Flash when Hydrogen is not in the catalog", () => {
+  const t = resolveDispatchTarget({ registry, provider: "antigravity", model: "AUTO_GEMINI", effort: "medium", live_catalog: AGY_2026_10_19 });
+  assert.equal(t.cli_model, "gemini-3.8-flash-medium");
+});
+
+test("Gemini 4 Neon resolves by effort, including xhigh, on the shared Gemini pool", () => {
+  const t = resolveDispatchTarget({ registry, runtime_adapter: "antigravity", provider_family: "gemini", model: "gemini-4-neon", effort: "xhigh", live_catalog: AGY_2026_11_19 });
+  assert.equal(t.status, "RESOLVED");
+  assert.equal(t.cli_model, "gemini-4-neon-xhigh");
+  assert.equal(t.resource_state_key, "antigravity.gemini");
+  assert.deepEqual(t.launch_args, ["--model", "gemini-4-neon-xhigh", "--effort", "xhigh"]);
+});
+
+test("the 2026-11-19 catalog parses Neon and Hydrogen xhigh variants", () => {
+  const xhigh = parseAntigravityModels(AGY_2026_11_19).filter((e) => e.effort === "xhigh").map((e) => e.base_id);
+  assert.deepEqual(xhigh.sort(), ["gemini-4-hydrogen", "gemini-4-neon"]);
+});
+
+test("excluded models are refused at dispatch: Antigravity Orchestrators and Claude fable", () => {
+  for (const model of ["gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-g1-pro"]) {
+    const t = resolveDispatchTarget({ registry, runtime_adapter: "antigravity", model, live_catalog: AGY_2026_11_19 });
+    assert.equal(t.status, "MODEL_UNAVAILABLE");
+    assert.match(t.why, /outside Orca supervision/);
+  }
+  const fable = resolveDispatchTarget({ registry, runtime_adapter: "claude_cli", model: "fable", effort: "high" });
+  assert.equal(fable.status, "MODEL_UNAVAILABLE");
+  assert.match(fable.why, /usage credits/);
+});
+
+test("an excluded model placed in a slot is a registry finding", () => {
+  const bad = structuredClone(registry);
+  bad.capability_slots.ESCALATION_MODEL.candidates.push({ ...bad.capability_slots.ESCALATION_MODEL.candidates.find((c) => c.model === "gemini-4-neon"), model: "gemini-pro-orchestrator-neon" });
+  assert.ok(validateRegistry(bad).some((f) => f.includes("gemini-pro-orchestrator-neon is in excluded_models")));
+});
+
 test("Claude is routed through Claude CLI with a catalog alias", () => {
   const t = resolveDispatchTarget({ registry, runtime_adapter: "claude_cli", provider_family: "claude", model: "sonnet", effort: "high" });
   assert.equal(t.status, "RESOLVED");
