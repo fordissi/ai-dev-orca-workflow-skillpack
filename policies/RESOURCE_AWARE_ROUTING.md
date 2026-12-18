@@ -1286,3 +1286,11 @@ Router 保存決策快照與理由，**不保存原始 quota payload**、不保�
 ## OpenUsage
 
 OpenUsage 作為 provider quota aggregation 的 reference implementation，**不是 Windows workflow 的前置條件**。其 native app 目前要求 macOS 15+。Windows 上的 quota 自動偵測維持 experimental 與 optional；偵測不到時走 `UNKNOWN` 路徑，流程不因此停擺。
+
+## 訂閱資格與晨報
+
+自動派工及開窗前，先確認模型在訂閱內可用。僅能額外付費、訂閱資格不明或專屬額度耗盡的模型不得自動使用。不得以一般週額度代替專屬額度，亦不得繞過 registry 停用或 adapter 排除。參考 [Claude 訂閱說明](https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan)。
+
+能力分級與資源成本分開判斷。relative_cost 為定性偏好，僅在任務同等適任且符合既有排序限制時使用，不得推算實際消耗。
+
+MORNING_AI_RESOURCE_REPORT 在 TODAY_ROUTING 後另列 FLAGSHIP_ROUTING。由 registry 分列重大決策、獨立規劃審查的候選、精確 effort、啟用與訂閱狀態、升級條件及成本驗證狀態。標明停用原因、未驗證項目與 reviewer 排除條件。候選不足時留缺，不以旗艦補一般工作名次。

@@ -238,6 +238,10 @@ Legacy 只寫 `minimum_tier` 的 contract 依下表 deterministic 對應，**不
 
 Stage 3 必須是**罕見**的。
 
+重大規劃涉及難逆轉的架構選擇或高度耦合的跨系統變更時，需有具體重大歧義、Stage 2 無法收斂或合格審查者存在核心分歧等例外證據。重要性、敏感度與剩餘額度均不能單獨觸發。保留所有 human gates。
+
+決策使用 ESCALATION_MODEL。獨立規劃審查使用 INDEPENDENT_REVIEWER，明示 requiredStage 為 STAGE_3_FLAGSHIP，排除規劃者及實作者的 provider 和 model family，並記錄 flagship_reason。檢查假設、相依、權限、資料不可逆性、回復方案與更簡單替代方案，回報 GO / MODIFY / NO_GO。無合格獨立候選時回 HUMAN_GATE。
+
 ### 不會提高 stage 的訊號（明確）
 
 - **高 `risk` 本身** → 不進 Stage 3，通常也不進 Stage 2。
@@ -297,12 +301,14 @@ regression/test execution、domain reasoning 等 worker-shaped 訊號對應到�
 | Gemini Flash（`AUTO_GEMINI`；0.11 起解析到 Gemini 4 Hydrogen，3.8 Flash 為 fallback） | quota relief、long-context discovery、broad repo inspection、regression hunting、qualified 時的 independent review、Stage 1 low-effort 替代、Stage 2 high-effort 的正式 peer（0.12 起；Hydrogen 指數 54，接近 Sonnet 5.5 的 55） |
 | Haiku 5.5 | 0.8 起：Stage 1 的 quota relief，排在 Gemini 之後（`medium`）。適合範圍明確的雜事、摘要／分類、regression hunting、讀長資料（每次輸入 <100k）、Codex 或 Gemini 實作時的 disjoint Stage 1 review；一般實作只當最後備援。不擔任 Router，也不進 Stage 2/3。與 Sonnet / Opus 共用 `claude` pool |
 | Sonnet 5.5 | architecture、contracts、security reasoning、difficult independent review、semantic ambiguity |
-| Sol（0.9 起為 GPT-6.1 Sol） | Stage 2（low）：advanced implementation、difficult code reasoning、跨模組技術工作、difficult structured review（0.7 起接手原 Terra 的工作）；Stage 3（flagship）：極重 terminal 的實作、長多步 agentic execution、difficult structural repair、flagship-level execution |
-| Gemini 4 Neon | 0.11 起 Stage 3 第三位 flagship（排在 Sol、Opus 之後，`medium`）：Codex 與 Claude reviewer 意見相左時的第三方獨立意見、需要非 Codex / 非 Claude 的 flagship 判斷。與 `AUTO_GEMINI` **共用** `antigravity.gemini` pool，大量使用會吃掉 Stage 1 的 Gemini 額度，**不得**放進常用 slot |
+| Sol | Stage 2 low，跨模組實作、技術推理與結構審查 |
+| Gemini 4 Neon | Stage 3 備選（`medium`）：Codex 與 Claude reviewer 意見相左時的第三方獨立意見、需要非 Codex / 非 Claude 的 flagship 判斷。與 `AUTO_GEMINI` **共用** `antigravity.gemini` pool，大量使用會吃掉 Stage 1 的 Gemini 額度，**不得**放進常用 slot |
 | Gemini 4 Argon | 0.12 起 **停用**（`enabled: false`）：Artificial Analysis 指數 50，低於 Stage 2 的 Sonnet / Hydrogen。entry 與獨立 weekly-only pool 對應保留，可由 human 重新啟用 |
-| Opus 5.5 | novel reasoning、architecture disputes、deep design review、difficult semantic/security adjudication、flagship-level review/reasoning |
+| Opus 5.5 | Stage 2 medium，與 Sol 同級。重大規劃、架構取捨、語意與安全邊界審查優先考慮 Opus（rolePreference）。同等適任且無特殊需求時優先較省額度的 Sonnet。 |
+| Astra | Stage 3 medium，重大決策、獨立規劃審查、複雜執行與疑難根因分析。 |
+| Fable 5.2 | Stage 3 能力定位，停用。重新確認訂閱內含、專屬上限、runtime 與 effort，經 registry 更新後才能派工。 |
 
-**不得**把 Gemini Flash 當成自動具備 flagship 能力。**不得**因為 implementer 是 Claude 就自動把 reviewer 升成 Stage 3 flagship（Sol medium / Opus）；Sol 在 Stage 2 以 `low` 擔任 reviewer 仍須 Stage 2 admission signal。若唯一剩下的 disjoint stable candidate 相對 task 需求過強，優先設法讓另一個合適的 provider/model 具備資格，而不是預設用 flagship。
+**不得**把 Gemini Flash 當成自動具備 flagship 能力。**不得**因為 implementer 是 Claude 就自動把 reviewer 升成 Stage 3 flagship（Astra）；Sol 在 Stage 2 以 `low` 擔任 reviewer 仍須 Stage 2 admission signal。若唯一剩下的 disjoint stable candidate 相對 task 需求過強，優先設法讓另一個合適的 provider/model 具備資格，而不是預設用 flagship。
 
 ## Candidate 選擇演算法
 
@@ -358,7 +364,7 @@ Resource overlay **只能在達到相同 `minimum_tier`、相同 `stage` 的候�
 
 ## Flagship admission
 
-任何選中 `stage: STAGE_3_FLAGSHIP` slot 的 routing 決策，**必須**在 routing evidence 中記錄一段 flagship admission：
+任何選中 `stage: STAGE_3_FLAGSHIP` candidate 的 routing 決策，**必須**在 routing evidence 中記錄一段 flagship admission：
 
 ```yaml
 flagship_admission:
@@ -368,7 +374,7 @@ flagship_admission:
   human_authorization:          # required_and_provided | not_required | MISSING
 ```
 
-**沒有 flagship admission 的 Stage 3 選擇不合法**，conformance checker 會將其標為 finding。這是對「Stage 3 的 Sol and Opus are flagship escalation resources, not routine workers」（0.7 起 Sol 另有 Stage 2 位置，受 Stage 2 admission 約束）的機械保障。不設全域百分比上限，但**每一次 flagship 使用的理由都必須可稽核**。
+**沒有 flagship admission 的 Stage 3 選擇不合法**。判斷依實際 candidate.stage，包含混合層級的 review slot。
 
 ## Reasoning effort is part of execution identity
 

@@ -1348,12 +1348,12 @@ cases:
       model: AUTO_GEMINI
       conservation_demotion: true
 
-  - name: stage_3_gemini_flagships_follow_sol_and_opus
+  - name: stage_3_gemini_flagships_follow_astra
     kind: selection
     why: >-
-      Gemini 4 Neon (third) and Gemini 4 Argon (fourth) follow Sol and Opus in
-      ESCALATION_MODEL. With every pool healthy, registry order keeps Sol at
-      the head; neither Gemini flagship is promoted ahead of Codex and Claude.
+      Neon and disabled Argon follow Astra in
+      ESCALATION_MODEL. With every pool healthy, registry order keeps Astra at
+      the head; Neon does not displace Astra.
     slot: ESCALATION_MODEL
     resource_states:
       codex: { state: GREEN, available: true, source: ORCA_RUNTIME }
@@ -1369,7 +1369,7 @@ cases:
     expect:
       status: SELECTED
       provider: codex
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
 
   - name: stage_3_neon_breaks_a_codex_claude_reviewer_disagreement
     kind: selection
@@ -1399,7 +1399,7 @@ cases:
   - name: stage_3_disabled_argon_is_not_a_short_gemini_pool_fallback
     kind: selection
     why: >-
-      Registry 0.12 disables gemini-4-argon (enabled: false). With Sol and
+      Registry 0.12 disables gemini-4-argon (enabled: false). With Astra and
       Opus excluded and the shared Gemini pool RED, Neon is passed over and
       the healthy Argon pool is NOT a fallback: the flagship is blocked on
       resources instead of routing to a disabled model.
@@ -1419,11 +1419,11 @@ cases:
       status: BLOCKED
       code: RESOURCE_BLOCKED
 
-  - name: stage_3_terminal_heavy_prefers_sol
+  - name: stage_3_terminal_heavy_prefers_astra
     kind: selection
     why: >-
-      A flagship terminal-heavy execution task. Role preference keeps Sol (the
-      registry head) ahead of Opus when the two are otherwise equal.
+      A flagship terminal-heavy execution task. Role preference keeps Astra (the
+      registry head) ahead of Neon when the two are otherwise equal.
     slot: ESCALATION_MODEL
     resource_states:
       codex: { state: GREEN, available: true, source: ORCA_RUNTIME }
@@ -1431,7 +1431,7 @@ cases:
     options:
       allowExperimental: false
       taskRisk: critical
-      rolePreference: [gpt-6.1-sol]
+      rolePreference: [gpt-6.3-astra]
     flagship_reason:
       escalation_reason: exceptional multi-stage agentic execution
       why_stage_2_insufficient: >-
@@ -1440,21 +1440,39 @@ cases:
     expect:
       status: SELECTED
       provider: codex
-      model: gpt-6.1-sol
+      model: gpt-6.3-astra
 
-  - name: stage_3_architecture_reasoning_prefers_opus
+  - name: advanced_planning_prefers_opus
     kind: selection
-    why: >-
-      A flagship architecture-adjudication task. Role preference moves Opus
-      ahead of the registry head Sol, proving the tie-break actually reorders.
-    slot: ESCALATION_MODEL
+    why: A complex architectural plan needs Stage 2 semantic reasoning.
+    slot: DEEP_REASONER
+    resource_states:
+      claude: { state: GREEN, available: true, source: ORCA_RUNTIME }
+    options: { rolePreference: [opus], taskRisk: high }
+    expect: { status: SELECTED, provider: claude, model: opus }
+
+  - name: flagship_review_cannot_review_codex_plan
+    kind: selection
+    why: An admitted flagship review cannot reuse the author provider or family.
+    slot: INDEPENDENT_REVIEWER
+    resource_states:
+      codex: { state: GREEN, available: true, source: ORCA_RUNTIME }
+    options: { requiredStage: STAGE_3_FLAGSHIP, excludeProvider: codex, excludeModelFamily: gpt-6 }
+    expect: { status: BLOCKED }
+
+  - name: stage_3_plan_review_prefers_astra
+    kind: selection
+    why: Independent review of a disputed Claude plan requires an admitted flagship.
+    slot: INDEPENDENT_REVIEWER
     resource_states:
       codex: { state: GREEN, available: true, source: ORCA_RUNTIME }
       claude: { state: GREEN, available: true, source: ORCA_RUNTIME }
     options:
       allowExperimental: false
       taskRisk: critical
-      rolePreference: [opus]
+      requiredStage: STAGE_3_FLAGSHIP
+      excludeProvider: claude
+      excludeModelFamily: claude-opus
     flagship_reason:
       escalation_reason: unresolved disagreement between qualified reviewers
       why_stage_2_insufficient: >-
@@ -1462,8 +1480,8 @@ cases:
         boundary and could not reconcile them.
     expect:
       status: SELECTED
-      provider: claude
-      model: opus
+      provider: codex
+      model: gpt-6.3-astra
 
   - name: stage_1_task_excludes_flagship_even_with_abundant_quota
     kind: selection
@@ -2860,12 +2878,12 @@ cases:
       provider: claude
       model: sonnet
 
-  - name: router_reserve_at_twelve_percent_excludes_sol_from_escalation
+  - name: router_reserve_at_twelve_percent_excludes_astra_from_escalation
     kind: selection
     why: >-
-      Required case 3. Sol sits on the same pool hosting the Router. Twelve
+      Required case 3. Astra sits on the same pool hosting the Router. Twelve
       percent remaining is inside the reserve band, so the flagship escalation
-      candidate on that pool is excluded and Opus (disjoint provider) takes
+      candidate on that pool is excluded and Neon (disjoint provider) takes
       the exceptional flagship work instead.
     slot: ESCALATION_MODEL
     resource_states:
@@ -2875,7 +2893,7 @@ cases:
         source: ORCA_RUNTIME
         checked_at: "2026-09-01T12:00:00Z"
         weekly_window: { remaining_ratio: 0.12, reset_at: "2026-09-08T12:00:00Z" }
-      claude:
+      antigravity.gemini:
         state: GREEN
         available: true
         source: ORCA_RUNTIME
@@ -2894,8 +2912,8 @@ cases:
         independent of the Router's own resource pressure.
     expect:
       status: SELECTED
-      provider: claude
-      model: opus
+      provider: antigravity
+      model: gemini-4-neon
 
   - name: router_reserve_does_not_exclude_the_router_slot_itself
     kind: selection

@@ -56,6 +56,9 @@
 # model changes. Only this file changes when mapping changes.
 #
 # --------------------------------------------------------------------------
+# 0.13 (2026-12-17) Stage 3 Codex only: Astra medium replaces Sol medium.
+# See registry-decisions/2026-12-17-gpt-6-3-astra.md. Stage 2 retains Sol low.
+#
 # 0.12 (2026-11-20) BENCHMARK RE-EVALUATION
 #
 # Human decision (operator, 2026-11-20), following the comparison-site review
@@ -164,8 +167,11 @@
 # (policies/registry-decisions/2026-09-02-rebalance-implementer-tiers.md).
 # --------------------------------------------------------------------------
 
-version: "0.12"
-verified_at: "2026-11-20"
+version: "0.14"
+# Capability placement only. No verified subscription path or effort for dispatch.
+inactive_models:
+  fable: { provider: claude, display: "Fable 5.2", stage: STAGE_3_FLAGSHIP, enabled: false, billing: usage_credits }
+verified_at: "2026-12-17"
 
 capability_tier_order: [CHEAP, DEFAULT, STRONG, DEEP]
 
@@ -196,7 +202,7 @@ stages:
       unresolved disagreement between qualified reviewers, a major irreversible
       architectural decision with material ambiguity, adversarial security
       analysis, exceptional multi-stage agentic execution, an exceptional
-      production incident, or explicit human authorization. Sol and Opus are
+      production incident, or explicit human authorization. Astra and Neon are
       flagship escalation resources, not routine workers.
 
 # Dynamic display names must be resolved at use time, never frozen from one
@@ -592,6 +598,22 @@ capability_slots:
         source: "local CLI, Claude Code 2.1.258; --effort high supported"
         verified_at: "2026-09-02"
         expires_at: "2026-12-01"
+      - provider: claude
+        resource_state_key: claude
+        model: opus
+        model_family: claude-opus
+        reasoning: medium
+        capability_tier: STRONG
+        stage: STAGE_2_ADVANCED
+        enabled: true
+        status: stable
+        evidence_status: provisional
+        evidence_scope: architecture_and_contract_reasoning
+        confidence: medium
+        relative_cost: high
+        source: "local CLI, Claude Code 2.1.258; default reasoning medium, raise to high only on task evidence; --effort medium|high supported"
+        verified_at: "2026-09-02"
+        expires_at: "2026-12-01"
       - provider: antigravity
         resource_state_key: antigravity.gemini
         model: AUTO_GEMINI
@@ -632,6 +654,22 @@ capability_slots:
         evidence_scope: architecture_and_contract_reasoning
         confidence: medium
         source: "local CLI, Claude Code 2.1.258; --effort high"
+        verified_at: "2026-09-02"
+        expires_at: "2026-12-01"
+      - provider: claude
+        resource_state_key: claude
+        model: opus
+        model_family: claude-opus
+        reasoning: medium
+        capability_tier: STRONG
+        stage: STAGE_2_ADVANCED
+        enabled: true
+        status: stable
+        evidence_status: provisional
+        evidence_scope: architecture_and_contract_reasoning
+        confidence: medium
+        relative_cost: high
+        source: "local CLI, Claude Code 2.1.258; default reasoning medium, raise to high only on task evidence; --effort medium|high supported"
         verified_at: "2026-09-02"
         expires_at: "2026-12-01"
       - provider: codex
@@ -731,8 +769,7 @@ capability_slots:
       # provider OR model family before resource optimization - this is a hard
       # filter that quota and evidence_status cannot override. The list spans
       # three providers so a disjoint reviewer exists for any single
-      # implementer. Opus appears nowhere here; Sol appears only at Stage 2 /
-      # STRONG (the former Terra slot), never as a flagship reviewer.
+      # implementer. Flagship review requires explicit Stage 3 admission.
       - provider: antigravity
         resource_state_key: antigravity.gemini
         model: AUTO_GEMINI
@@ -793,6 +830,22 @@ capability_slots:
         source: "local CLI, Claude Code 2.1.258; Stage 2 review where deeper reasoning is justified and disjoint"
         verified_at: "2026-09-02"
         expires_at: "2026-12-01"
+      - provider: claude
+        resource_state_key: claude
+        model: opus
+        model_family: claude-opus
+        reasoning: medium
+        capability_tier: STRONG
+        stage: STAGE_2_ADVANCED
+        enabled: true
+        status: stable
+        evidence_status: provisional
+        evidence_scope: architecture_and_contract_reasoning
+        confidence: medium
+        relative_cost: high
+        source: "local CLI, Claude Code 2.1.258; default reasoning medium, raise to high only on task evidence; --effort medium|high supported"
+        verified_at: "2026-09-02"
+        expires_at: "2026-12-01"
       - provider: codex
         resource_state_key: codex
         model: gpt-6.1-sol
@@ -808,6 +861,21 @@ capability_slots:
         source: "Stage 2 structural reviewer (disjoint from a Claude implementer); gpt-6.1-sol replaces gpt-6-sol per human decision 2026-10-12; live launch probe 2026-10-12 codex-cli 0.162.1 (low, medium)"
         verified_at: "2026-10-12"
         expires_at: "2026-12-01"
+      - provider: codex
+        resource_state_key: codex
+        model: gpt-6.3-astra
+        model_family: gpt-6
+        reasoning: medium
+        capability_tier: DEEP
+        stage: STAGE_3_FLAGSHIP
+        enabled: true
+        status: stable
+        evidence_status: provisional
+        evidence_scope: architecture_and_contract_reasoning
+        confidence: medium
+        source: "Planning review authorized 2026-12-18, performance unverified. Local catalog confirms medium. External coding-agent evidence in registry-decisions/2026-12-17-gpt-6-3-astra.md. Worker launch and quota cost unverified."
+        verified_at: "2026-12-17"
+        expires_at: "2027-03-17"
 
   REGRESSION_HUNTER:
     role: REGRESSION_HUNTER
@@ -869,21 +937,10 @@ capability_slots:
     minimum_tier: DEEP
     max_repair_attempts: 1
     candidates:
-      # STAGE 3 flagship. Rare. Sol and Opus 5.5 are peers; task-role preference
-      # (terminal-heavy/agentic -> Sol, architecture/reasoning/review -> Opus)
-      # is a tie-break AFTER eligibility/disjointness/resource. Both default to
-      # `medium`; neither is ever defaulted to max. A Stage 3 selection MUST
-      # record a flagship admission reason (see MODEL_ROUTING_POLICY.md).
-      # Gemini 4 Neon (0.11) is the third peer, after Sol and Opus: the
-      # natural third opinion outside Codex and Claude when qualified Codex
-      # and Claude reviewers disagree. It shares `antigravity.gemini` with
-      # AUTO_GEMINI, so heavy Neon use drains Stage 1 Gemini quota.
-      # Gemini 4 Argon (0.10) is DISABLED since 0.12: AA index 50, below
-      # the Stage 2 peers. The entry and its own weekly-only
-      # `antigravity.argon` pool mapping stay so it can be re-enabled.
+      # Rare flagship execution or decision. Record why Stage 2 is insufficient.
       - provider: codex
         resource_state_key: codex
-        model: gpt-6.1-sol
+        model: gpt-6.3-astra
         model_family: gpt-6
         reasoning: medium
         capability_tier: DEEP
@@ -893,24 +950,9 @@ capability_slots:
         evidence_status: provisional
         evidence_scope: structural_implementation
         confidence: medium
-        source: "user-approved flagship candidate; gpt-6.1-sol replaces gpt-6-sol per human decision 2026-10-12 (vendor + third-party evidence in the decision note, informational); default reasoning medium, raise to high only on task evidence; live launch probe 2026-10-12 codex-cli 0.162.1 (low, medium)"
-        verified_at: "2026-10-12"
-        expires_at: "2026-12-01"
-      - provider: claude
-        resource_state_key: claude
-        model: opus
-        model_family: claude-opus
-        reasoning: medium
-        capability_tier: DEEP
-        stage: STAGE_3_FLAGSHIP
-        enabled: true
-        status: stable
-        evidence_status: provisional
-        evidence_scope: escalation_reasoning
-        confidence: medium
-        source: "local CLI, Claude Code 2.1.258; default reasoning medium, raise to high only on task evidence; --effort medium|high supported"
-        verified_at: "2026-09-02"
-        expires_at: "2026-12-01"
+        source: "Human decision 2026-12-17. Local catalog confirms medium. External coding-agent evidence in registry-decisions/2026-12-17-gpt-6-3-astra.md. Worker launch and quota cost unverified."
+        verified_at: "2026-12-17"
+        expires_at: "2027-03-17"
       - provider: antigravity
         resource_state_key: antigravity.gemini
         model: gemini-4-neon

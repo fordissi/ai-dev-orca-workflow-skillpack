@@ -2416,12 +2416,15 @@ test("resource economics never reach slot membership", async () => {
     antigravity: { pools: { gemini: irresistible, non_gemini: irresistible } },
   };
 
-  // Opus sits in ESCALATION_MODEL and nowhere else. However good its quota
-  // looks, it must not appear in a slot that never listed it.
-  assert.ok(
-    real.capability_slots.ESCALATION_MODEL.candidates.some(({ model }) => model === "opus"),
-    "the fixture assumes opus is the escalation candidate",
-  );
+  const slots = real.capability_slots;
+  for (const role of ["STRONG_IMPLEMENTER", "DEEP_REASONER", "INDEPENDENT_REVIEWER"]) {
+    const opus = slots[role].candidates.find(c => c.model === "opus");
+    assert.equal(opus.stage, "STAGE_2_ADVANCED");
+    assert.equal(opus.reasoning, "medium");
+  }
+  assert.equal(slots.ESCALATION_MODEL.candidates.some(c => c.model === "opus"), false);
+  assert.equal(real.inactive_models.fable.enabled, false);
+  assert.equal(Object.values(slots).some(s => s.candidates.some(c => c.model === "fable" && c.enabled)), false);
 
   for (const [name, slot] of Object.entries(real.capability_slots)) {
     const permitted = new Set(slot.candidates.map(({ model }) => model));

@@ -1213,7 +1213,7 @@ export function validateRoutingCases(document, registry) {
 
       // Flagship admission: selecting into a STAGE_3 slot without recording
       // why Stage 2 was insufficient is not a legal routing decision.
-      if (slot.stage === "STAGE_3_FLAGSHIP") {
+      if (result.candidate.stage === "STAGE_3_FLAGSHIP") {
         const fr = testCase.flagship_reason;
         if (!isPlainObject(fr) || !isNonEmptyString(fr.escalation_reason) || !isNonEmptyString(fr.why_stage_2_insufficient)) {
           findings.push(
